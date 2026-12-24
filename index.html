@@ -1,0 +1,48 @@
+<!doctype html><html lang="he" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>STEELHOLD</title>
+<meta name="theme-color" content="#0b0d10">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#07090c;color:#e8e2d4;font:16px/1.4 system-ui,"Segoe UI",Arial,sans-serif}
+#load{position:fixed;inset:0;display:grid;place-content:center;gap:18px;text-align:center;pointer-events:none}
+#load h1{margin:0;font:800 clamp(34px,7vw,72px)/1 "Bahnschrift","DIN Alternate",system-ui,sans-serif;letter-spacing:.12em;color:#f0b43c}
+#load p{margin:0;color:#9b958a}
+#track{width:min(60vw,420px);height:4px;background:#22262c;border-radius:2px;overflow:hidden;justify-self:center}
+#bar{height:100%;width:0;background:#f0b43c;transition:width .2s}
+#vr{position:fixed;bottom:28px;left:50%;transform:translateX(-50%);padding:15px 32px;font:700 18px system-ui;border:0;border-radius:99px;background:#f0b43c;color:#111;cursor:pointer}
+#vr:disabled{opacity:.55;cursor:default}
+#help{position:fixed;bottom:88px;left:50%;transform:translateX(-50%);color:#9b958a;font-size:14px;white-space:nowrap}
+.ready #load{display:none}
+</style>
+<div id="load"><h1>STEELHOLD</h1><p>טוען את המחסן…</p><div id="track"><div id="bar"></div></div></div>
+<p id="help">במחשב: גררו בעכבר כדי להביט סביב, לחצו לירי, R לטעינה</p>
+<button id="vr" disabled>טוען…</button>
+<script>
+// tells this PC's own quest.log how the game runs on the real headset: errors, and frames per second every 10 seconds in VR
+if (location.port === '5190') {
+  const tell = (what, x) => new Image().src = `/log/${what}?${encodeURIComponent(String(x).slice(0, 400))}`;
+  tell('open', navigator.userAgent + ' xr=' + !!navigator.xr);
+  addEventListener('error', e => tell('error', e.message ? `${e.message} ${e.filename}:${e.lineno}` : 'load ' + (e.target.src || e.target.href)), true);
+  addEventListener('unhandledrejection', e => tell('error', e.reason?.stack || e.reason));
+  if (navigator.xr) {
+    const real = navigator.xr.requestSession.bind(navigator.xr);
+    navigator.xr.requestSession = async (...a) => {
+      const session = await real(...a).catch(e => { tell('error', e); throw e; });
+      let frames = 0, slow = 0, last = 0, from = 0;
+      const count = t => {
+        session.requestAnimationFrame(count);
+        if (last && t - last > 20) slow++;
+        last = t; frames++; from ||= t;
+        if (t - from > 10000) { tell('fps', `${Math.round(frames / (t - from) * 1000)} slow frames ${slow} rate ${session.frameRate}`); frames = slow = 0; from = t; }
+      };
+      session.requestAnimationFrame(count);
+      session.addEventListener('end', () => tell('end', ''));
+      return session;
+    };
+  }
+}
+</script>
+<script type="importmap">{"imports": {"three": "./three.module.js"}}</script>
+<script type="module" src="game.js"></script>
+</html>
