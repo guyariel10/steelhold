@@ -538,6 +538,8 @@ addEventListener('keydown', e => { if (e.code === 'KeyR' && !renderer.xr.isPrese
   document.body.classList.add('ready');
   button.textContent = ok ? 'כניסה ל-VR' : 'אין כאן VR · משחקים בעכבר';
   button.disabled = !ok;
+  // installed as a Quest app there is no page to click on: go straight into VR, as Meta's PWA guide says
+  if (ok && (window.getDigitalGoodsService || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches)) button.click();
 })();
 let paused = false, fitted = true;
 function setPaused(v) {
