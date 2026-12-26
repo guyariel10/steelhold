@@ -29,7 +29,7 @@ function loadSettings() {
            
             angle: [0, 10, 20, -10].includes(s.angle) ? s.angle : 0, best: Number.isFinite(s.best) && s.best >= 0 && s.best < 1e7 ? Math.floor(s.best) : 0,
       far: Number.isInteger(s.far) && s.far >= 0 ? Math.min(s.far, MISSIONS.length - 1) : 0,  // the furthest mission that is open
-      army: Object.fromEntries(['soldier', 'drone', 'turret', 'medic'].map(k => [k, Number.isInteger(s.army?.[k]) && s.army[k] > 0 ? Math.min(s.army[k], 9) : 0])),  // the robots that came through the last win
+      army: Object.fromEntries(['soldier', 'drone', 'turret', 'medic'].map(k => [k, Number.isInteger(s.army?.[k]) && s.army[k] > 0 ? Math.min(s.army[k], 999) : 0])),  // the robots that came through the last win
       ranks: Object.fromEntries(MISSIONS.filter(m => ['S', 'A', 'B'].includes(s.ranks?.[m.id])).map(m => [m.id, s.ranks[m.id]]))};
   } catch { return d; }
 }
@@ -67,7 +67,7 @@ const ctx = {THREE, scene, camera, rig, renderer, head, settings, sound, G, hand
   assets(name) { for (const f of files) { const o = f.getObjectByName(name); if (o) return o; } throw new Error('no model named ' + name); }};
 let plate, board, panelLabel, panelM, buttons = [];
 let L, W, fx, phys, army, weapons, events, colliders;
-const VERSION = 'v6 · 26.12';
+const VERSION = 'v7 · 26.12';
 const byNumber = {};  // army_waves.json: the numbers the simulation found
 
 // ---------------------------------------------------------------- places: one at a time, the old one is thrown away before the next is built

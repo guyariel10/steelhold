@@ -22,10 +22,10 @@ const DEF = {  // aim: height of the chest; r: how much room it needs
   turret: {hp: 9, score: 0, scrap: 0, r: .4, aim: .7, big: .9, model: 'turret', cap: 0, pool: 4},
   medic: {hp: 4, score: 0, scrap: 0, r: .4, aim: 0, big: .5, model: 'medic', cap: 0, pool: 3},
 };
-const ALLY_HP = {soldier: 7, drone: 4, turret: 10, medic: 4}, ALLY_MAX = {soldier: 6, drone: 4, turret: 3, medic: 2};
+const ALLY_HP = {soldier: 7, drone: 4, turret: 10, medic: 4}, ALLY_FIELD = {soldier: 16, drone: 6, turret: 3, medic: 2};  // on the floor at once; anything built beyond that waits and steps in when one falls
 const BUILD = [
-  {kind: 'soldier', name: 'חייל', price: 60, secs: 3}, {kind: 'drone', name: 'רחפן', price: 40, secs: 2.2},
-  {kind: 'turret', name: 'צריח', price: 80, secs: 3.5}, {kind: 'medic', name: 'חובש', price: 70, secs: 3},
+  {kind: 'soldier', name: 'חייל', secs: .8}, {kind: 'drone', name: 'רחפן', secs: .8},
+  {kind: 'turret', name: 'צריח', secs: 1.5}, {kind: 'medic', name: 'חובש', secs: 1.5},
 ];
 const WAVES = [
   {name: 'רחפני סיור', drone: 4},
@@ -240,7 +240,7 @@ export function createArmy(ctx) {
   };
   const fx = (fn, a, b, c, d, e, f) => call('fx', fn, a, b, c, d, e, f), say = (fn, a, b, c) => call('sound', fn, a, b, c);
   const FLOOR = L.floors?.arena ?? 0, BAR = L.barricade || {top: 1, front_z: -1.2, back_z: -.6, half_width: 1.5}, OUT = !!L.stage && L.stage !== 'warehouse', LINE = L.line || null, EDGE = L.floors?.dock_edge_z ?? -1.2;
-  const gy = (x, z) => OUT ? ctx.groundY(x, z) : FLOOR, MAX_ALLIES = OUT ? 8 : 6;
+  const gy = (x, z) => OUT ? ctx.groundY(x, z) : FLOOR, MAX_ALLIES = 24, RESERVE = 999;  // building is free and has no count: 999 only keeps a stuck button finite
   const nav = new Nav(L.nav), wide = new Nav(L.nav, .4), heavy = OUT ? new Nav(L.nav, L.stage === 'city' ? 1 : 1.3) : wide, navOf = u => u.type === 'tank' ? heavy : u.wide ? wide : nav;
   // out of doors only ground that is joined to the line counts: whoever stood in a closed pocket could neither be seen nor arrive
   if (OUT && LINE) for (const n of [nav, wide, heavy]) {
@@ -330,7 +330,7 @@ export function createArmy(ctx) {
     M.span = M.legs[0].la + M.legs[0].lb;
     if (M.rifle >= 0) r.bones[M.rifle].free = true;
   }
-  for (const [type, d] of Object.entries(DEF)) for (let i = 0; i < (OUT && type === 'soldier' ? 16 : type === 'tank' && !OUT ? 0 : d.pool); i++) if (!make(type)) break;
+  for (const [type, d] of Object.entries(DEF)) for (let i = 0; i < (type === 'tank' && !OUT ? 0 : (OUT && type === 'soldier' ? 16 : d.pool) + (ALLY_FIELD[type] || 0)); i++) if (!make(type)) break;
 
   // ---------------------------------------------------------------- looking, listening, aiming
   const _a = V(), _b = V(), _c = V(), _d = V(), _e = V(), _f = V(), _g = V(), _h = V(), _q = Q(), _q2 = Q(), _q3 = Q();
@@ -516,7 +516,7 @@ export function createArmy(ctx) {
   // ---------------------------------------------------------------- bullets that meet units
   const RAY = {t: 0, unit: null, zone: '', bone: '', p: V()};
   const centre = (u, h) => world(u, u.rig.point(h.i, h.off, h.c));
-  const blocks = (x, z, pad) => units.some(u => u.alive && u.type !== 'drone' && Math.hypot(u.root.position.x - x, u.root.position.z - z) < pad + .2);
+  const blocks = (x, z, pad) => units.some(u => u.alive && u.team === 'enemy' && u.type !== 'drone' && Math.hypot(u.root.position.x - x, u.root.position.z - z) < pad + .2);
   const enemiesNear = (p, r, n) => units.filter(u => u.alive && u.team === 'enemy' && u.root.position.distanceTo(p) < r + 2).map(u => chest(u, V())).filter(c => c.distanceTo(p) < r).sort((a, b) => a.distanceTo(p) - b.distanceTo(p)).slice(0, n);
   function ray(o, d, max = 60, ignoreTeam = '', aimed = true) {
     let bt = max; RAY.unit = null;
@@ -1246,7 +1246,7 @@ export function createArmy(ctx) {
   }
 
   // ---------------------------------------------------------------- birth
-  const slots = new Array(34).fill(null), hums = []; let humCount = 0;
+  const slots = new Array(70).fill(null), hums = []; let humCount = 0;
   const hum = () => hums.pop() || (humCount < 6 ? (humCount++, say('droneLoop') || null) : null);
   function spawn(type, team, x, y, z, opt = {}) {
     const free = units.filter(u => u.type === type && !u.alive && !u.dying);
@@ -1343,24 +1343,26 @@ export function createArmy(ctx) {
   }
   const canBuild = () => G.state === 'count' || G.state === 'play' || G.state === 'break';
   function why(kind) {  // why it can not be built now, in Hebrew; '' = it can
-    const b = BUILD.find(x => x.kind === kind); if (!b) return '?';
-    const soon = line.length + (job ? 1 : 0), same = count('ally', kind) + line.filter(x => x.kind === kind).length + (job?.kind === kind);
-    if (!canBuild()) return 'ממתין לקרב'; if (count('ally') + soon >= MAX_ALLIES) return 'הצבא מלא'; if (same >= ALLY_MAX[kind]) return 'אין עוד כאלה'; if ((G.scrap || 0) < b.price) return 'חסרים חלקים'; return '';
+    if (!BUILD.some(x => x.kind === kind)) return '?';
+    if (!canBuild()) return 'ממתין לקרב'; if (line.length >= RESERVE) return 'הצבא מלא'; return '';
   }
   function build(kind) {
     if (typeof kind === 'number') kind = BUILD[kind]?.kind;
     const no = why(kind), i = BUILD.findIndex(b => b.kind === kind); if (con) { con.flash = .9; con.bad = no ? i : -1; con.note = no; }
-    if (no) { if (ctx.sound?.noScrap) say('noScrap'); else say('click'); return false; }
-    const b = BUILD[i]; if (ctx.addScrap) ctx.addScrap(-b.price); else G.scrap -= b.price; line.push({kind, t: 0, secs: b.secs, name: b.name}); say('build', BAY); return true;
+    if (no) { say('click'); return false; }
+    const b = BUILD[i]; line.push({kind, t: 0, secs: b.secs, name: b.name}); say('build', BAY); return true;
   }
   // the army is kept from mission to mission: who is alive (or paid for) at the win walks out of the bay again, free
   const roster = () => Object.fromEntries(BUILD.map(b => [b.kind, count('ally', b.kind) + line.filter(x => x.kind === b.kind).length + (job?.kind === b.kind ? 1 : 0)]));
-  function muster(have) { let room = MAX_ALLIES; for (const b of BUILD) for (let i = Math.min(have?.[b.kind] || 0, ALLY_MAX[b.kind]); i > 0 && room > 0; i--, room--) line.push({kind: b.kind, t: 0, secs: .35, name: b.name}); }
+  function muster(have) { for (const b of BUILD) for (let i = Math.min(have?.[b.kind] || 0, RESERVE); i > 0 && line.length < RESERVE; i--) line.push({kind: b.kind, t: 0, secs: .35, name: b.name}); }
   function stepBuild(dt) {
-    if (!job && line.length) job = line.shift();
+    if (!job && line.length) {  // the first one in the line that has room on the floor; the rest stay in reserve
+      const room = count('ally') < MAX_ALLIES, i = room ? line.findIndex(x => count('ally', x.kind) < ALLY_FIELD[x.kind]) : -1; if (i >= 0) job = line.splice(i, 1)[0];
+    }
     if (job) {
       job.t += dt;
-      if (job.t >= job.secs && !units.some(u => u.alive && u.type !== 'drone' && u.type !== 'medic' && Math.hypot(u.root.position.x - BAY.x, u.root.position.z - BAY.z) < .75)) {
+      // whoever stands on the bay holds the next one back for a moment, never for good
+      if (job.t >= job.secs && (job.t > job.secs + 1.2 || !units.some(u => u.alive && u.type !== 'drone' && u.type !== 'medic' && Math.hypot(u.root.position.x - BAY.x, u.root.position.z - BAY.z) < .75))) {
         const u = spawn(job.kind, 'ally', BAY.x, BAY.y - 1.9, BAY.z, {yaw: Math.PI}); if (u) { u.rise = 1; u.U.uFloor.value = BAY.y + .015; if (job.kind === 'drone' || job.kind === 'medic') u.goal.copy(BAY).y = BAY.y + 1.6; say('servo', BAY); fx('light', _a.copy(BAY).setY(BAY.y + .4), 0x3090ff, 8, 4, 1.8); } job = null;
       }
     }
@@ -1382,10 +1384,10 @@ export function createArmy(ctx) {
     if (key === con.key) return; con.key = key;
     const text = (s, x, y, px, col, al = 'center') => { g.font = `700 ${px}px "Segoe UI", Arial, sans-serif`; g.fillStyle = col; g.textAlign = al; g.direction = 'rtl'; g.fillText(s, x, y); };
     g.fillStyle = '#06121f'; g.fillRect(0, 0, w, h); g.fillStyle = '#0c2238'; g.fillRect(0, 0, w, 84);
-    text(`חלקים: ${G.scrap || 0}`, w - 28, 61, 56, '#ffd9a0', 'right'); text(`צבא ${count('ally')}/${MAX_ALLIES}`, 28, 60, 50, '#9fd0ff', 'left');
+    text('בנייה חופשית', w - 28, 61, 56, '#ffd9a0', 'right'); text(line.length ? `צבא ${count('ally')} + ${line.length}` : `צבא ${count('ally')}`, 28, 60, 50, '#9fd0ff', 'left');
     BUILD.forEach((b, i) => {
       const x = 14 + i * 250, ok = !reasons[i], bad = con.flash > 0 && con.bad === i; g.fillStyle = bad ? '#5a1510' : ok ? '#123f74' : '#101a26'; g.fillRect(x, 100, 242, 226); g.strokeStyle = ok ? '#4aa8ff' : '#2a3a4c'; g.lineWidth = 5; g.strokeRect(x + 2, 102, 238, 222);
-      icon(g, b.kind, x + 62, 176, ok ? '#cfe8ff' : '#5d7186'); text(String(b.price), x + 172, 198, 68, ok ? '#ffd9a0' : (G.scrap || 0) < b.price ? '#ff7a5c' : '#7c8fa3'); text(b.name, x + 121, 298, 62, ok ? '#ffffff' : '#7c8fa3');
+      icon(g, b.kind, x + 62, 176, ok ? '#cfe8ff' : '#5d7186'); text('∞', x + 172, 204, 90, ok ? '#ffd9a0' : '#7c8fa3'); text(b.name, x + 121, 298, 62, ok ? '#ffffff' : '#7c8fa3');
     });
     if (job) { g.fillStyle = '#0c2238'; g.fillRect(14, 404, w - 28, 36); g.fillStyle = '#38a0ff'; g.fillRect(14 + (w - 28) * (1 - pr / 20), 404, (w - 28) * pr / 20, 36); text(`בונה ${job.name}${line.length ? ` (עוד ${line.length})` : ''}`, w / 2, 386, 48, '#cfe8ff'); }
     else text(con.flash > 0 && con.note ? con.note : canBuild() ? 'לחצו על כפתור כדי לבנות' : 'הצבא מחכה לתחילת הקרב', w / 2, 402, 52, con.flash > 0 && con.note ? '#ff9a80' : '#7fb8ea');

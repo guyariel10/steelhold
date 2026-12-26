@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import {LIGHTS_GLSL, MAX_LIGHTS, noiseTexture} from './world.js';
 
-const MAX_P = 700, MAX_CHIPS = 180, MAX_DECALS = 400, MAX_CRACKS = 60, MAX_TRACERS = 36, MAX_BEAMS = 40, MAX_BOLTS = 64, UNIT_SHADOWS = 40, SLOTS = 14;
+const MAX_P = 700, MAX_CHIPS = 180, MAX_DECALS = 400, MAX_CRACKS = 60, MAX_TRACERS = 36, MAX_BEAMS = 40, MAX_BOLTS = 64, UNIT_SHADOWS = 70, SLOTS = 14;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), UP = V(0, 1, 0), TAU = Math.PI * 2;
 const R = Math.random, rr = (a, b) => a + (b - a) * Math.random(), clamp = (x, a, b) => x < a ? a : x > b ? b : x;
 const ok = p => !!p && Number.isFinite(p.x + p.y + p.z);
