@@ -28,6 +28,7 @@ export const MISSIONS = [
   {id: 'leviathan', place: 'city', name: 'לווייתן', brief: 'ספינת הפיקוד שלהם. ארבעה מנועים, ואז הליבה.', waves: [{soldier: 6, drone: 5, jet: 1}, {leviathan: 1, soldier: 6, drone: 4}]},
   {id: 'kaiju', place: 'city', name: 'גודזילה', brief: 'צבא אחר שלח מפלצת ברזל. ירו בליבה הזוהרת, וכשהפה שלה נטען זוזו הצידה.', waves: [{soldier: 4, drone: 4}, {kaiju: 1, drone: 3}, {soldier: 8, drone: 5, walker: 1}]},
   {id: 'asteroid', place: 'border', name: 'אסטרואיד', brief: 'משהו נופל מהשמיים. אספו את הנוזל והזריקו אותו לנשק.', waves: [{drone: 3}, {roach: 16}, {roach: 24, soldier: 5}]},
+  {id: 'open', place: 'city', name: 'עולם פתוח', brief: 'לכו לאן שתרצו בעיר. האויב לא מפסיק להגיע.', open: true, waves: [{soldier: 4, drone: 3}, {soldier: 5, crawler: 4, walker: 1}, {roach: 14, drone: 3}, {kaiju: 1, soldier: 4}, {soldier: 7, drone: 4, walker: 1}, {tank: 1, soldier: 6}]},
 ];
 export const BONUS = 24;
 export const FIRST = Object.keys(PLACES).map(p => MISSIONS.findIndex(m => m.place === p));

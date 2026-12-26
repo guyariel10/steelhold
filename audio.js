@@ -1074,6 +1074,8 @@ export class Sound {
   hurt() { this.play('hurt', null); this.heat += .5; }
   heartbeat() { this.play('heart', null); }
   click() { this.play('click', null); }
+
+  footstep(pos) { this.play('iFabric', pos, .3, .55 + Math.random() * .2); }
   order() { this.play('order', null); }
   noScrap() { this.play('noScrap', null); }
   count(last) { this.play(last ? 'go' : 'count', null, 1, last ? 2 : 1); }

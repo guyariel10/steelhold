@@ -33,7 +33,7 @@ export const LIGHTS_GLSL = /* glsl */`
   uniform highp sampler3D uDark; uniform float uDarkOn; uniform vec3 uBoxMin, uBoxMax;
   uniform vec3 uExpo, uFog, uFogC; uniform float uSat, uRain, uFlash; uniform vec3 uFlashD;  // rain 0..1; lightning: strength, where it comes from. W.grade: light left in the room, fog (near, far, strength) and its colour as the screen shows it
   float fogAt(vec3 way, float d) { return uFog.z * smoothstep(uFog.x, uFog.y, d) * (1. - smoothstep(.03, .4, way.y) * smoothstep(250., 450., d)); }  // way: unit, from the eye; the sky keeps its top
-  vec3 graded(vec3 d) { return mix(vec3(dot(d, vec3(.2126, .7152, .0722))), d, uSat); }
+  vec3 graded(vec3 d) { d = mix(d, d * d * (3. - 2. * d), .28); return mix(vec3(dot(d, vec3(.2126, .7152, .0722))), d, uSat * 1.08); }  // deeper shadows, brighter lights, a little more colour
   float lampLoss(vec3 p) { return uDarkOn > 0. ? texture(uDark, (p - uBoxMin) / (uBoxMax - uBoxMin)).r * ${DARK_SCALE.toFixed(1)} : 0.; }
   float lightFade(float d2, float r) { float q = d2 / (r * r); q = max(0., 1. - q * q); return q * q / (d2 + .12); }
   vec3 toScreen(vec3 x) { return x / (x + .82); }        // close to the AgX curve the pictures were baked with, and easy to undo
@@ -64,8 +64,8 @@ const vertexShader = /* glsl */`
   }`;
 
 const fragmentShader = /* glsl */`
-  #define FAR_C 22.
-  #define FAR_N 11.
+  #define FAR_C 34.
+  #define FAR_N 18.
   #include <common>
   precision highp sampler2DArray;
   uniform sampler2D map, uNoise, uWetMap; uniform sampler2DArray uDetC, uDetN; uniform samplerCube uEnv;
@@ -93,7 +93,8 @@ const fragmentShader = /* glsl */`
       x *= 1. - .93 * sqrt(r / sqrt(1. + r * r));
     }
     vec3 dc = vec3(1.); float nearC = vS.w * (1. - smoothstep(FAR_C * .6, FAR_C, dist)), nearN = vS.w * (1. - smoothstep(FAR_N * .6, FAR_N, dist));  // far away the detail is smaller than a pixel: do not pay for it
-    if (nearC > .004) { dc = mix(dc, texture(uDetC, vec3(vUv1, vLW.x)).rgb * 1.992, nearC); x *= dc; alb *= dc; }
+    if (nearC > .004) { vec3 grain = texture(uDetC, vec3(vUv1, vLW.x)).rgb * 1.992; if (G.y > .9) grain = pow(grain, vec3(1.4));  // floors and roads: a harder grain
+      dc = mix(dc, grain, nearC); x *= dc; alb *= dc; }
     if (uQ > .5 && nearN > .004) {
       vec3 dn = texture(uDetN, vec3(vUv1, vLW.x)).rgb;
       vec3 q0 = dFdx(vP), q1 = dFdy(vP); vec2 s0 = dFdx(vUv1), s1 = dFdy(vUv1);
@@ -184,12 +185,12 @@ export function noiseTexture(size = 256, seed = 3) {  // tileable, four octaves 
     data[(y * size + x) * 4 + c] = Math.max(0, Math.min(255, (v / .9375 - .5) * 1.5 * 255 + 128));
   }
   const t = new THREE.DataTexture(data, size, size);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.needsUpdate = true;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
   return t;
 }
 function arrayTexture(data, size, layers) {
   const t = new THREE.DataArrayTexture(data, size, size, layers);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = 4; t.needsUpdate = true;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.generateMipmaps = true; t.anisotropy = 8; t.needsUpdate = true;
   t.onUpdate = () => { t.source.data.data = null; t.onUpdate = null; };  // 56 MB that only the GPU needs
   return t;
 }

@@ -43,7 +43,7 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 renderer.xr.setFramebufferScaleFactor(1.2);  // sharper than the default; the guard below takes the edges back if the headset cannot keep up
-renderer.xr.setFoveation(.6);  // the rim of the lens is soft anyway: frames are worth more there
+renderer.xr.setFoveation(.4);  // the rim of the lens is soft anyway: frames are worth more there
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x020306);
@@ -66,6 +66,7 @@ const ctx = {THREE, scene, camera, rig, renderer, head, settings, sound, G, hand
   assets(name) { for (const f of files) { const o = f.getObjectByName(name); if (o) return o; } throw new Error('no model named ' + name); }};
 let plate, board, panelLabel, panelM, buttons = [];
 let L, W, fx, phys, army, weapons, events, colliders;
+const VERSION = 'v3 · 26.12';
 const byNumber = {};  // army_waves.json: the numbers the simulation found
 
 // ---------------------------------------------------------------- places: one at a time, the old one is thrown away before the next is built
@@ -154,6 +155,8 @@ ctx.fire = ({from, dir, dmg = 1, force = 4, team = 'player', range = 60, weapon 
       const prop = wall.prop;
       fx.impact(wall.surface, _p, _n, _d, weapon === 'pistol' ? 1 : weapon === 'shotgun' ? .7 : 1.2, prop);
       sound.impact(FIRE.surface, _p, 1);
+      // the wall itself loses pieces: more for heavier rounds
+      if (what === 'world' && (dmg >= 2 || Math.random() < .45)) phys.debris(_p, _n, wall.surface, dmg >= 4 ? 5 : dmg >= 2 ? 3 : 1, 1.8);
       if (what === 'prop' && phys.hit(prop, _p, _d, force, dmg, team)?.through) { left -= t + .02; if (left > 0) { _o.copy(_p).addScaledVector(_d, .02); continue; } }
     } else if (what === 'unit') {
       FIRE.unit = u.unit; FIRE.zone = u.zone;
@@ -246,8 +249,22 @@ function labelLift() {  // how high the baked face plate really is above the pan
   return (hit ? .15 - hit.distance : 0) + .0015;
 }
 const BUTTON_TINT = [0xffffff, 0x99ccff, 0x99ffaa, 0xffdd88];
+function motes(n = 450, wide = 14, high = 6) {  // dust and ash drifting by: gives the open air depth
+  const at = new Float32Array(n * 3).map((_, i) => Math.random() * (i % 3 === 1 ? high : wide)), geo = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(at, 3));
+  const dust = new THREE.Points(geo, new THREE.PointsMaterial({color: 0xffe2bd, size: .016, transparent: true, opacity: .45, depthWrite: false}));
+  const wrap = (v, about, span) => about + ((((v - about + span / 2) % span) + span) % span) - span / 2;
+  let last = performance.now();
+  dust.frustumCulled = false;
+  dust.onBeforeRender = () => {
+    const now = performance.now(), dt = Math.min(.05, (now - last) / 1000); if (dt < .005) return; last = now;  // once a frame, not once an eye
+    for (let i = 0; i < n * 3; i += 3) { at[i] = wrap(at[i] + .22 * dt, head.x, wide); at[i + 1] = wrap(at[i + 1] - .05 * dt, head.y + .5, high); at[i + 2] = wrap(at[i + 2] + .1 * dt, head.z, wide); }
+    geo.attributes.position.needsUpdate = true;
+  };
+  return dust;
+}
 function buildRoom() {
   const add = (o, own) => { o.own = own; o.matrixAutoUpdate = false; scene.add(o); roomParts.push(o); return o; };
+  if (L.walk) add(motes(), true).matrixAutoUpdate = true;
   Object.assign(plateHit, ctx.info.hit.target[0]);
   plate = ctx.assets('target_plate').clone(); plate.position.set(...L.target.hinge); plate.rotation.set(0, 0, 0); add(plate).matrixAutoUpdate = true;
   plate.material = plate.material.clone(); plateState.a = plateState.w = 0;
@@ -280,7 +297,7 @@ function choose(x, y) {  // the two arrows in the upper corners of the board
 const next = () => G.pick ?? G.mission;
 // the mission beside this one: what is not won yet is stepped over, up to the bonus ones
 function neighbour(d) {
-  const to = clamp(next() + d, 0, MISSIONS.length - 1);
+  const to = next() + d < 0 ? MISSIONS.length - 1 : clamp(next() + d, 0, MISSIONS.length - 1);  // back from the first: the open world
   return to > settings.far && to < BONUS ? d > 0 ? BONUS : settings.far : to;
 }
 function go() {  // the plate, or the door: start the chosen mission, travel first when it is somewhere else
@@ -320,7 +337,8 @@ function startGame() {
 }
 function startWave() {
   G.state = 'play';
-  army.startWave(waves()[G.wave], G.wave); weapons.newWave();
+  army.startWave(waves()[G.wave % waves().length], G.wave); weapons.newWave();
+  if (mission().open) G.shield = 3;
   if (mission().event && G.wave === 0) events.start(mission().event);
   sound.horn(); sound.setLevel(1 + Math.min(3, Math.floor(G.wave * 1.2 + G.mission / 12)));
 }
@@ -340,7 +358,7 @@ function endGame(won, why = '') {
   won ? sound.win() : sound.lose();
   sound.setLevel(0);
 }
-ctx.hurtLine = n => { if (G.state !== 'play') return; G.line = Math.max(0, G.line - n); G.breach = true; sound.hurt(); if (!G.line) endGame(false, 'הם עברו את הקו'); };
+ctx.hurtLine = n => { if (G.state !== 'play' || mission().open) return; G.line = Math.max(0, G.line - n); G.breach = true; sound.hurt(); if (!G.line) endGame(false, 'הם עברו את הקו'); };
 const leaving = () => G.state === 'over' && G.result === 'won' && L.stage === 'warehouse' && MISSIONS[next()].place !== G.place;  // the way out of the warehouse is its real door
 const DOOR = V(0, .02, 3);
 function stepGame(dt) {
@@ -354,7 +372,7 @@ function stepGame(dt) {
     const e = mission().event && events.state();
     if (e?.failed) endGame(false, e.text);
     else if (army.waveDone()) {
-      if (G.wave < G.waves - 1) { G.state = 'break'; G.t = 10; addScrap(20); sound.setLevel(1); }
+      if (G.wave < G.waves - 1 || mission().open) { G.state = 'break'; G.t = 10; addScrap(20); sound.setLevel(1); }
       else if (!e || !e.name || e.phase === 'aftermath' || e.phase === 'over') endGame(true);  // the disaster must be over too
     }
     if (G.shield === 1) { G.heart -= dt; if (G.heart <= 0) { sound.heartbeat(); G.heart = .9; } }
@@ -378,14 +396,14 @@ const gunHand = () => hands[settings.hand], offHand = () => hands[settings.hand 
 let holdRestart = 0;
 function stepRoom(dt) {
   const gh = gunHand(), oh = offHand();
-  if (oh?.source) {  // the free hand's stick turns, the gun hand's stick walks
-    const x = oh.source.gamepad?.axes?.[2] || 0;
-    if (Math.abs(x) > .7 && !oh.turned) { oh.turned = true; snapTurn(-Math.sign(x) * Math.PI / 6); } else if (Math.abs(x) < .3) oh.turned = false;
+  if (gh?.source) {  // the gun hand's stick turns, the free hand's stick walks
+    const x = gh.source.gamepad?.axes?.[2] || 0;
+    if (Math.abs(x) > .7 && !gh.turned) { gh.turned = true; snapTurn(-Math.sign(x) * Math.PI / 6); } else if (Math.abs(x) < .3) gh.turned = false;
+  }
+  if (oh?.source) {
     if ((oh.source.gamepad?.buttons?.[5]?.value || 0) > .6 && G.state !== 'title') { holdRestart += dt; if (holdRestart > 1.2) { holdRestart = -1e9; pulse(oh.side, .8, 120); startGame(); } } else holdRestart = 0;
   }
-  if (gh?.source) {
-    if (settings.walk) walk(gh, dt); else tunnel.visible = false;
-  }
+  if (oh?.source && settings.walk) walk(oh, dt); else tunnel.visible = false;
   buttons.forEach((b, i) => {  // touch them with either hand
     let near = 9;
     for (const h of Object.values(hands)) if (h.source) { h.grip.getWorldPosition(_v); near = Math.min(near, _v.distanceTo(b.top)); }
@@ -399,7 +417,8 @@ function snapTurn(a) {
   const y = rig.position.y; rig.position.sub(_v).applyAxisAngle(UP, a).add(_v); rig.position.y = y;
   rig.rotation.y += a;
 }
-const BODY = .22, pace = () => 2.6;
+const BODY = .22, pace = run => run ? 4.8 : 2.6;
+let strode = 0;
 function walkGap(x, z) {  // how far this spot is from the middle of the platform
   if (L.walk) return Math.hypot(x, z);
   const [x0, x1] = L.walk_bounds.x, [z0, z1] = L.walk_bounds.z;
@@ -408,11 +427,14 @@ function walkGap(x, z) {  // how far this spot is from the middle of the platfor
 function walkable(x, z) {
   // a gate or a piece of wall that still stands
   for (const p of L.gates || []) if (phys.get(p.id)?.live !== false && Math.abs(x - p.p[0]) < p.size[0] / 2 + BODY && Math.abs(z - p.p[2]) < p.size[2] / 2 + BODY) return false;
+  // sandbags are stepped over: the fortification at the start must not fence the player in
+  const over = c => c.tag === 'cover' && c.max.y - heightAt(x, z) < 1.2;
+  if (colliders.some(c => over(c) && x > c.min.x - .35 && x < c.max.x + .35 && z > c.min.z - .35 && z < c.max.z + .35)) return true;
   if (L.walk) { const g = L.walk, i = Math.floor((x - g.x0) / g.cell), j = Math.floor((z - g.z0) / g.cell); return i >= 0 && j >= 0 && i < g.w && j < g.h && g.free[j * g.w + i] === '1'; }
   const [x0, x1] = L.walk_bounds.x, [z0, z1] = L.walk_bounds.z;
   if (x < x0 || x > x1 || z < z0 || z > z1) return false;
   const f = heightAt(x, z);
-  for (const c of colliders) if (c.tag !== 'dock' && c.max.y > f + .2 && c.min.y < f + 1.5 && x > c.min.x - BODY && x < c.max.x + BODY && z > c.min.z - BODY && z < c.max.z + BODY) return false;
+  for (const c of colliders) if (c.tag !== 'dock' && !over(c) && c.max.y > f + .2 && c.min.y < f + 1.5 && x > c.min.x - BODY && x < c.max.x + BODY && z > c.min.z - BODY && z < c.max.z + BODY) return false;
   return true;
 }
 function walk(h, dt) {
@@ -421,7 +443,9 @@ function walk(h, dt) {
   if (m <= .15) return;
   camera.getWorldDirection(_v).setY(0).normalize();
   _v2.crossVectors(_v, UP);
-  _v.multiplyScalar(-y * pace() * dt).addScaledVector(_v2, x * pace() * dt);
+  const speed = pace(h.source.gamepad?.buttons?.[3]?.pressed);  // pressing the stick in runs
+  _v.multiplyScalar(-y * speed * dt).addScaledVector(_v2, x * speed * dt);
+  if ((strode += _v.length()) > .8) { strode = 0; sound.footstep?.(_v2.set(head.x, heightAt(head.x, head.z), head.z)); }
   // each axis on its own, so you slide along things; a step that leads back out of an obstacle is always allowed
   if (walkable(head.x + _v.x, head.z) || !walkable(head.x, head.z) && walkGap(head.x + _v.x, head.z) < walkGap(head.x, head.z)) { rig.position.x += _v.x; head.x += _v.x; }
   if (walkable(head.x, head.z + _v.z) || !walkable(head.x, head.z) && walkGap(head.x, head.z + _v.z) < walkGap(head.x, head.z)) { rig.position.z += _v.z; head.z += _v.z; }
@@ -475,11 +499,12 @@ function drawBoard() {
     if (m.unlock) text(g, 'נשק חדש על השולחן', w / 2, 296, 34, blue, 'center', 600);
     text(g, 'ירו בצלחת הפלדה כדי להתחיל', w / 2, h - 42, 48, '#ffe2b0');
     arrows(g, w);
+    g.direction = 'ltr'; text(g, VERSION, 24, h - 14, 20, dim, 'left', 500); g.direction = 'rtl';  // so the player can tell which version runs
   } else if (G.state === 'count') {
     text(g, `${Math.max(1, Math.ceil(G.t))}`, w / 2, h / 2 - 55, 200, amber);
     text(g, G.mission ? mission().name : 'כדור אש מתקרב? זוזו הצידה, התכופפו או ירו בו', w / 2, h - 60, 42, '#ffe2b0');
   } else if (G.state === 'play' || G.state === 'break') {
-    text(g, `גל ${G.wave + 1} מתוך ${G.waves}`, w - 40, 60, 50, amber, 'right');
+    text(g, mission().open ? `עולם פתוח · גל ${G.wave + 1}` : `גל ${G.wave + 1} מתוך ${G.waves}`, w - 40, 60, 50, amber, 'right');
     g.direction = 'ltr'; text(g, `${G.score}`, 40, 62, 62, amber, 'left', 800); g.direction = 'rtl';
     for (let i = 0; i < 3; i++) { g.fillStyle = i < G.shield ? amber : '#2a2118'; g.fillRect(w / 2 - 120 + i * 85, 40, 70, 26); }
     text(g, 'מגן', w / 2, 92, 26, dim, 'center', 500);
@@ -490,7 +515,7 @@ function drawBoard() {
     else if (G.combo >= 5) text(g, `רצף \u2066×${mult}\u2069`, w / 2, 280, 80, '#ffe2b0');
     else { const say = ev?.text || mission().name, long = say.length > 34;  // two rows must stay clear of the line meter
       lines(g, say, w / 2, long ? 232 : 245, long ? 40 : 52, ev?.text ? red : '#ffe2b0', w - 90); }
-    if (L.line && G.state === 'play') { text(g, `קו ההגנה: ${G.line}%`, w / 2, 345, 38, G.line > 50 ? amber : red); g.fillStyle = '#2a2118'; g.fillRect(w / 2 - 250, 375, 500, 12); g.fillStyle = G.line > 50 ? amber : red; g.fillRect(w / 2 + 250 - 5 * G.line, 375, 5 * G.line, 12); }
+    if (L.line && G.state === 'play' && !mission().open) { text(g, `קו ההגנה: ${G.line}%`, w / 2, 345, 38, G.line > 50 ? amber : red); g.fillStyle = '#2a2118'; g.fillRect(w / 2 - 250, 375, 500, 12); g.fillStyle = G.line > 50 ? amber : red; g.fillRect(w / 2 + 250 - 5 * G.line, 375, 5 * G.line, 12); }
   } else {
     const won = G.result === 'won';
     if (!won && G.why) lines(g, G.why, w / 2, 52, 42, red, w - 380);  // a long reason must not be cut or cover the arrows
@@ -598,7 +623,7 @@ function watchFrames(ms) {
   else if (guard.late < 2 && ++guard.good > 12 && guard.level < 2) { guard.level++; guard.good = 0; }
   else if (guard.late >= 2) guard.good = 0;
   guard.n = guard.late = 0;
-  if (guard.set !== guard.level) { guard.set = guard.level; fx.quality(guard.level); renderer.xr.setFoveation([1, .8, .6][guard.level]); }
+  if (guard.set !== guard.level) { guard.set = guard.level; fx.quality(guard.level); renderer.xr.setFoveation([1, .7, .4][guard.level]); }
 }
 
 // ---------------------------------------------------------------- the loop

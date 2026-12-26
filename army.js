@@ -621,6 +621,7 @@ export function createArmy(ctx) {
     if (u.type === 'tank') { for (const n of ['hatch', 'wheelA1', 'wheelB3', 'yaw']) if (u.rig.has(n)) cut(u, n, n === 'yaw' ? 4 : 5, _w.copy(c).setY(c.y - 1.4).clone()); }  // the turret is thrown off, the hull stays and burns
     else for (const p of [...u.parts].sort((a, b) => b.i - a.i)) cut(u, p.n, speed, c);  // from the tips inward, so that every part leaves alone
     u.dying = 0; u.wreck = u.type === 'tank' ? 26 : 14; u.stubs.length = 0;
+    call('phys', 'debris', c, UP, 'metal', Math.ceil(size * 6), 3.5);
     if (u.type === 'tank') fx('plume', _b.copy(c).setY(c.y + .3).clone(), 22, 1.2);
     fx('explosion', c, size); if (ctx.sound?.boom) say('boom', c, size); else say('explode', c, size);
     fx('smoke', c, .5 * size + .3); if (u.type === 'walker' || u.type === 'boss') fx('fire', _b.copy(c).setY(floorAt(c) + .05), 5, .5 * size);

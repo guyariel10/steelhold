@@ -642,6 +642,7 @@ export async function createPhysics(ctx, W) {
     if (dead || !ok3(p) || !(r > 0) || !Number.isFinite(force + dmg)) return;
     const at = V().copy(p), far = Math.min(r, 20) * 1.35;
     force = clamp(force, 0, 80);
+    blastDebris(at, r, force);
     for (const t of things.slice()) {  // a copy: breaking adds nothing, but a handler may remove
       if (!t.live) continue;
       const half = t.size.length() / 2, gap = Math.max(0, t.p.distanceTo(at) - half * .6);
@@ -886,6 +887,7 @@ export async function createPhysics(ctx, W) {
     world.timestep = dt / n;
     for (let i = 0; i < n; i++) rawStep();
     events.drainCollisionEvents(contact);
+    stepDebris();
     seenAwake.length = 0;
     world.forEachActiveRigidBody(visit);
     awake = 0;
@@ -976,8 +978,68 @@ export async function createPhysics(ctx, W) {
   }
   function wake() { for (const t of things) if (t.live && !t.fixed && !t.fan && !t.does.spin && !t.hand) dynamic(t); }
 
+  // ---------------------------------------------------------------- chunks knocked out of walls, floors and robots: a fixed pool, the oldest goes first
+  const CHUNKS = 96, TINT = {brick: 0xa4523a, concrete: 0x97938c, plaster: 0xd2cabb, asphalt: 0x46464b, metal: 0x767c84, paint: 0x66707c, wood: 0x93693c, dirt: 0xa58656, fabric: 0x8f7a55};
+  const BLAST_WAYS = [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].map(a => V(...a));
+  const chunks = [], tint = new THREE.Color(), _at = V(), _n = V(); let chunkAt = 0;
+  const rock = new THREE.DodecahedronGeometry(1, 0);  // cut uneven, the shading painted on its faces
+  {
+    const a = rock.attributes.position, shade = new Float32Array(a.count * 3);
+    for (let i = 0; i < a.count; i++) { const k = 1 + Math.sin(a.getX(i) * 12.9 + a.getY(i) * 78.2 + a.getZ(i) * 37.7) * .35; a.setXYZ(i, a.getX(i) * k, a.getY(i) * k * .7, a.getZ(i) * k); }
+    rock.computeVertexNormals(); const n = rock.attributes.normal;
+    for (let i = 0; i < a.count; i++) shade.fill(.3 + .6 * Math.max(0, n.getY(i) * .8 + n.getX(i) * .35 + .2), i * 3, i * 3 + 3);
+    rock.setAttribute('color', new THREE.BufferAttribute(shade, 3));
+  }
+  const chunkMesh = new THREE.InstancedMesh(rock, new THREE.MeshBasicMaterial({vertexColors: true}), CHUNKS);
+  chunkMesh.frustumCulled = false;
+  for (let i = 0; i < CHUNKS; i++) { chunkMesh.setMatrixAt(i, GONE); chunkMesh.setColorAt(i, tint); }
+  stage.add(chunkMesh);
+  for (let i = 0; i < CHUNKS; i++) {  // all made while loading: the first blast must not stall a frame
+    const s = .06 + rnd() * rnd() * .1, body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setEnabled(false));  // no CCD: in a pile it cost 130 ms a step
+    world.createCollider(RAPIER.ColliderDesc.cuboid(s, s * .7, s).setDensity(1800).setFriction(.8).setRestitution(.2).setCollisionGroups(groups(SMALL, WORLD | PROP | UNIT | CATCH)), body);
+    chunks.push({body, s, live: false});
+  }
+  function debris(p, n, surface = 'concrete', count = 3, speed = 2.5) {
+    if (dead || !ok3(p) || !ok3(n)) return;
+    for (let k = 0; k < count; k++) {
+      const i = chunkAt = (chunkAt + 1) % CHUNKS, c = chunks[i];
+      c.live = true; c.body.setEnabled(true);
+      c.body.setTranslation({x: p.x + n.x * (c.s + .03) + (rnd() - .5) * .12, y: p.y + n.y * (c.s + .03) + rnd() * .08, z: p.z + n.z * (c.s + .03) + (rnd() - .5) * .12}, true);
+      c.body.setLinvel({x: (n.x + (rnd() - .5) * 1.4) * speed * (.4 + rnd()), y: (n.y + rnd() * .9) * speed * (.4 + rnd()), z: (n.z + (rnd() - .5) * 1.4) * speed * (.4 + rnd())}, true);
+      c.body.setAngvel({x: (rnd() - .5) * 18, y: (rnd() - .5) * 18, z: (rnd() - .5) * 18}, true);
+      chunkMesh.setColorAt(i, tint.setHex(TINT[surface] ?? TINT.concrete).multiplyScalar(.8 + rnd() * .4));
+    }
+    chunkMesh.instanceColor.needsUpdate = true;
+  }
+  function blastDebris(at, r, force) {  // what a blast tears out of the room around it, and throws of what already lies there
+    for (const c of chunks) {
+      if (!c?.live) continue;
+      const t = c.body.translation(), d = _n.set(t.x - at.x, t.y - at.y + .3, t.z - at.z).length();
+      if (d < r * 1.3 && d > .01) c.body.setLinvel(_n.multiplyScalar(Math.min(6, force * .5) * (1 - d / (r * 1.3)) / d), true);
+    }
+    for (const way of BLAST_WAYS) {
+      const h = ray(at, way, Math.min(r * .7, 3), {props: false});
+      if (h) { _at.copy(h.p); _n.copy(h.n); debris(_at, _n, h.surface, Math.min(9, Math.ceil(r * 1.7)), 1.8 + Math.min(force, 14) * .25); }
+    }
+  }
+  function stepDebris() {
+    let moved = false;
+    for (let i = 0; i < chunks.length; i++) {
+      const c = chunks[i]; if (!c?.live || c.body.isSleeping()) continue;
+      const t = c.body.translation(), q = c.body.rotation(); moved = true;
+      if (t.y < -8) { c.live = false; c.body.setEnabled(false); chunkMesh.setMatrixAt(i, GONE); continue; }
+      chunkMesh.setMatrixAt(i, _m.compose(_a.set(t.x, t.y, t.z), _q.set(q.x, q.y, q.z, q.w), _b.setScalar(c.s)));
+    }
+    if (moved) chunkMesh.instanceMatrix.needsUpdate = true;
+  }
+  function clearDebris() {
+    for (let i = 0; i < chunks.length; i++) if (chunks[i]) { chunks[i].live = false; chunks[i].body.setEnabled(false); chunkMesh.setMatrixAt(i, GONE); }
+    chunkMesh.instanceMatrix.needsUpdate = true;
+  }
+
   function reset() {  // everything stands where it stood when the game was loaded
     if (dead) return;
+    clearDebris();
     restore(); for (const t of props) { unhook(t); t.body.setEnabled(false); } rawStep(); events.clear();  // one step lets Rapier forget old contacts, which would wake the things again
     restore(); rawStep(); events.clear(); put = bad = msMax = 0; refresh();  // the second one makes them visible to rays again
   }
@@ -1016,6 +1078,7 @@ export async function createPhysics(ctx, W) {
     for (const t of [...loose]) { if (t.life) t.object.visible = false; remove(t); }
     dead = true;
     stage.removeFromParent();
+    rock.dispose(); chunkMesh.material.dispose(); chunkMesh.dispose();
     for (const b of batches.values()) b.mesh.dispose();
     if (wireMesh) { wireMesh.geometry.dispose(); wireMesh.material.dispose(); wireMesh.dispose(); }
     for (const l of [things, props, spinners, seenAwake, wires]) l.length = 0;
@@ -1023,7 +1086,7 @@ export async function createPhysics(ctx, W) {
     room.tri = null; events.free(); world.free();
   }
 
-  return {dispose, push, quake, wake, world, ray, hit, explode, body, remove, grab, release, kinematic, nearProp, reset, step, props, get: id => byId.get(id), held, stage, lost,
+  return {dispose, push, quake, wake, world, ray, hit, explode, debris, body, remove, grab, release, kinematic, nearProp, reset, step, props, get: id => byId.get(id), held, stage, lost,
     state: () => dead ? {dead} : ({props: props.length, things: things.length, awake, frozen: frozen.size, loose: loose.size, movers: movers.size, busy: busy.size, broken: props.filter(t => t.broken).length, touched: props.filter(t => t.touched).length,
       pieces: things.filter(t => t.whole && t.live).length, putAway: put, nan: bad, ms: +ms.toFixed(3), msMax: +msMax.toFixed(2), bodies: world.bodies.len(), colliders: world.colliders.len(), joints: world.impulseJoints.len(), tris: room.tri.length, touchTris: room.touch})};
 }
