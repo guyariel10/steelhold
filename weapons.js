@@ -600,10 +600,11 @@ export function createWeapons(ctx) {
     it.muzzle.updateWorldMatrix(true, false);
     from.setFromMatrixPosition(it.muzzle.matrixWorld);
     if (!ready) { if (first) { say('dry', from); ctx.pulse?.(h.side, .2, 20); it.tries++; } return; }
-    s.cool = Math.max(s.cool, -.03) + D.gap;
+    const boost = G.boost > 0 && !D.charge;  // the liquid from the roaches: faster, green, and the magazine does not empty
+    s.cool = Math.max(s.cool, -.03) + D.gap * (boost ? .65 : 1);
     if (D.pump) { s.chamber = false; s.spent = true; s.need = true; s.stage = 1; s.auto = 0; }
-    else if (D.chamber) { s.chamber = false; if (s.hasMag && s.mag > 0) { s.mag--; s.chamber = true; } else s.locked = true; }
-    else { s.mag--; s.drumTo += Math.PI / 3; }
+    else if (D.chamber) { s.chamber = boost; if (!boost) { if (s.hasMag && s.mag > 0) { s.mag--; s.chamber = true; } else s.locked = true; } }
+    else { if (!boost) s.mag--; s.drumTo += Math.PI / 3; }
     dir.copy(it.S.aim).transformDirection(it.root.matrixWorld);
     if (isFlat) { camera.getWorldPosition(from); camera.getWorldDirection(dir); if (D.speed) dir.y += .06; dir.normalize(); }
     else {  // a muzzle pushed through a wall must not shoot behind it
@@ -635,7 +636,7 @@ export function createWeapons(ctx) {
         if (hitTable(from, pellet, D.force)) { if (i === 0) lastShot.kind = 'weapon'; continue; }
         const hit = ctx.fire?.({from, dir: pellet, dmg: D.dmg, force: D.force, team: 'player', range: D.range || 60, weapon: it.kind});
         if (!hit) continue;
-        if (i < 4) { _a.copy(from).addScaledVector(pellet, .3); if (from.distanceTo(hit.point) > .6) ctx.fx?.tracer?.(_a, hit.point, 'player'); }
+        if (i < 4) { _a.copy(from).addScaledVector(pellet, .3); if (from.distanceTo(hit.point) > .6) ctx.fx?.tracer?.(_a, hit.point, boost ? 'boost' : 'player'); }
         if (i === 0) { lastShot.kind = hit.kind; hit.point.toArray(lastShot.point); pellet.toArray(lastShot.dir); }
       }
     }
@@ -761,7 +762,7 @@ export function createWeapons(ctx) {
         const len = markTo.length(); markTo.divideScalar(len); hit = aimHit(markAt, markTo, len); markAt.addScaledVector(markTo, hit ? hit.t : len);
       }
     } else { const far = M ? MINI.range : it.D.range || 60; hit = aimHit(markAt, markDir, far); markAt.addScaledVector(markDir, hit ? hit.t : Math.min(far, 40)); }
-    m.position.copy(markAt); m.scale.setScalar(Math.max(.009, markAt.distanceTo(head) * .033)); m.material.color.copy(hit?.enemy ? RED : MARK); m.visible = true;
+    m.position.copy(markAt); m.scale.setScalar(Math.max(.006, markAt.distanceTo(head) * .022)); m.material.color.copy(hit?.enemy ? RED : MARK); m.visible = true;
   }
   // the picture in the scope: drawn only while an eye is behind it, every second frame, small and with a very narrow view, so almost nothing of the scene is in it
   let scopeRT = null, scopeOdd = 0; const scopeCam = new THREE.PerspectiveCamera(6, 1, 1, 400);

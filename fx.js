@@ -132,7 +132,7 @@ const GREY = [.42, .4, .37], IMPACT = {
   glass: {mark: 'glass', size: .2, tint: [.85, .95, 1], chips: 8, chip: [.6, .75, .8], glass: 1, long: .15, dust: 1, puff: [.7, .74, .76]}, plaster: {mark: 'plaster', size: .12, tint: [.86, .84, .8], chips: 6, chip: [.66, .63, .57], dust: 4, puff: [.74, .71, .65]},
   asphalt: {mark: 'concrete', size: .1, tint: [.68, .68, .68], chips: 8, chip: [.1, .1, .1], dust: 2, puff: [.35, .34, .33], hot: 2}, dirt: {mark: 'dirt', size: .12, tint: [.55, .5, .45], chips: 9, chip: [.2, .14, .09], dust: 4, puff: [.42, .33, .24]}};
 // star, cone length, light, smoke, sparks, colour of the light
-const FIRE = [1, .56, .22], BLUE = [.3, .62, 1], RED = [1, .3, .12], MUZZLE = {
+const GREEN = [.25, 1, .35], FIRE = [1, .56, .22], BLUE = [.3, .62, 1], RED = [1, .3, .12], MUZZLE = {
   pistol: [.17, .16, 5, 1, 3, FIRE], smg: [.14, .15, 4, 1, 2, FIRE], shotgun: [.3, .38, 10, 4, 12, FIRE], rifle: [.2, .3, 7, 1, 4, FIRE], launcher: [.16, .22, 5, 5, 2, FIRE],
   ally: [.24, .3, 8, 0, 1, BLUE], enemy: [.24, .28, 8, 0, 1, RED], turret: [.26, .4, 10, 0, 3, BLUE], tank: [1.5, 2.4, 160, 12, 26, FIRE]};
 
@@ -485,7 +485,7 @@ export function createFx(ctx) {
   K.boltStar = {...K.star, heat: 0}; K.boltCone = {...K.cone, heat: 0};
   function tracer(a, b, team = 'player') {
     if (!ok(a) || !ok(b)) return; const T = tracers[nextT]; nextT = (nextT + 1) % MAX_TRACERS;
-    T.a.copy(a); T.b.copy(b); T.len = Math.min(500, a.distanceTo(b)); T.t = 0; T.end = T.len / SPEED + .13; T.c = team === 'ally' ? BLUE : team === 'enemy' ? RED : FIRE;
+    T.a.copy(a); T.b.copy(b); T.len = Math.min(500, a.distanceTo(b)); T.t = 0; T.end = T.len / SPEED + .13; T.c = team === 'ally' ? BLUE : team === 'enemy' ? RED : team === 'boost' ? GREEN : FIRE;
   }
   function smoke(p, size = .5, amount = 5, dark = .3) { if (!ok(p)) return; for (let i = count(amount); i-- > 0;) emit(K.smoke, p.x + rr(-.2, .2) * size, p.y + rr(0, .2) * size, p.z + rr(-.2, .2) * size, rr(-.25, .25), rr(.2, .7), rr(-.25, .25), size * rr(.6, 1), rr(1.4, 2.8), dark, dark * .97, dark * .93, .5, rr(0, .25)); }
   function scorch(p, n = UP, size = 1) { if (ok(p) && ok(n)) decal(M, DECAL.scorch + Math.floor(R() * 4), p, n, size, R() * TAU, [.5, .5, .5], .95); }

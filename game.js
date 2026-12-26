@@ -9,7 +9,7 @@ import {createArmy} from './army.js';
 import {createWeapons} from './weapons.js';
 import {createEvents} from './events.js';
 import {Sound} from './audio.js';
-import {MISSIONS, PLACES, unlockedAt} from './campaign.js';
+import {MISSIONS, PLACES, BONUS, unlockedAt} from './campaign.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const clamp = THREE.MathUtils.clamp;
@@ -43,7 +43,7 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.xr.enabled = true;
 renderer.xr.setReferenceSpaceType('local-floor');
 renderer.xr.setFramebufferScaleFactor(1.2);  // sharper than the default; the guard below takes the edges back if the headset cannot keep up
-renderer.xr.setFoveation(.4);
+renderer.xr.setFoveation(.6);  // the rim of the lens is soft anyway: frames are worth more there
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x020306);
@@ -79,7 +79,10 @@ async function enterPlace(place) {
   const dir = PLACES[place].dir;
   G.stage = Object.keys(PLACES).indexOf(place); G.place = place;
   L = ctx.L = await json(dir + 'layout.json'); L.stage ??= place;
-  G.unlocked = unlockedAt(Math.max(settings.far, G.mission));
+  // the whole warehouse floor is open, not only the platform; outdoors the walk grid already is
+  if (!L.walk) L.walk_bounds = {x: [-9.6, 9.6], z: [-15, 3.1]};
+  L.gates = (L.props || []).filter(p => p.p && p.size && [...(L.gate?.ids || []), ...(L.gate?.wall || [])].includes(p.id));
+  G.unlocked = unlockedAt(G.mission >= BONUS ? MISSIONS.length : Math.max(settings.far, G.mission));
   ctx.groundY = heightAt;
   W = ctx.W = await loadWorld(renderer, scene, dir, (part, e) => progress(part)(e), L);
   fx = ctx.fx = createFx(ctx);
@@ -124,6 +127,7 @@ const _o = V(), _d = V(), _p = V(), _n = V();
 const lastShot = {n: 0, kind: '', from: [0, 0, 0], dir: [0, 0, 0], point: [0, 0, 0]};
 ctx.fire = ({from, dir, dmg = 1, force = 4, team = 'player', range = 60, weapon = 'pistol'}) => {
   _o.copy(from); _d.copy(dir).normalize();
+  if (G.boost > 0 && team === 'player') { dmg *= 4; force *= 2; }
   FIRE.kind = 'air'; FIRE.unit = null; FIRE.zone = FIRE.surface = '';
   let left = range;
   for (let pass = 0; pass < 4; pass++) {  // glass lets the bullet go on
@@ -161,6 +165,8 @@ ctx.fire = ({from, dir, dmg = 1, force = 4, team = 'player', range = 60, weapon 
     }
     break;
   }
+  // with the liquid in the magazine every round that lands goes off (small enough not to reach the shooter)
+  if (G.boost > 0 && team === 'player' && FIRE.kind !== 'air' && FIRE.kind !== 'plate' && FIRE.point.distanceTo(head) > 3 && blasts.length < 3) ctx.explode({p: FIRE.point, r: 1.8, dmg: 2, force: 7, team, size: .45});
   if (team === 'player') {
     lastShot.n++; lastShot.kind = FIRE.kind; from.toArray(lastShot.from); _d.toArray(lastShot.dir); FIRE.point.toArray(lastShot.point);
     if (G.state === 'play') {
@@ -267,11 +273,16 @@ const choosing = () => G.state === 'title' || G.state === 'over';
 let chose = 0;
 function choose(x, y) {  // the two arrows in the upper corners of the board
   if (y < L.board.size[1] * .18 || Math.abs(x) < L.board.size[0] * .3) return;
-  const to = clamp(next() - Math.sign(x), 0, settings.far);  // Hebrew: onwards is to the left
+  const to = neighbour(-Math.sign(x));  // Hebrew: onwards is to the left
   if (to === next() || performance.now() - chose < 300) return;  // every pellet of one shotgun blast hits the arrow
   chose = performance.now(); G.pick = to; sound.click();
 }
 const next = () => G.pick ?? G.mission;
+// the mission beside this one: what is not won yet is stepped over, up to the bonus ones
+function neighbour(d) {
+  const to = clamp(next() + d, 0, MISSIONS.length - 1);
+  return to > settings.far && to < BONUS ? d > 0 ? BONUS : settings.far : to;
+}
 function go() {  // the plate, or the door: start the chosen mission, travel first when it is somewhere else
   if (travel.busy) return;
   const to = next(); G.pick = undefined;
@@ -301,7 +312,7 @@ async function move() {
 function startGame() {
   seed = 7 + Math.floor(Math.random() * 1000);
   blasts.length = 0;
-  G.unlocked = unlockedAt(Math.max(settings.far, G.mission));
+  G.unlocked = unlockedAt(G.mission >= BONUS ? MISSIONS.length : Math.max(settings.far, G.mission));
   Object.assign(G, {state: 'count', pick: undefined, wave: 0, waves: waves().length, line: 100, score: 0, combo: 0, shield: 3, scrap: Math.min(240, 60 + G.mission * 10), shots: 0, hits: 0, kills: 0, t: 4.2, count: 5, result: '', invuln: 0, record: false, breach: false});
   events.stop(); army.reset(); phys.reset(); fx.clear(); weapons.reset();
   W.grade?.(mission().grade || {});
@@ -322,7 +333,7 @@ function endGame(won, why = '') {
   if (G.score > settings.best) { settings.best = G.score; G.record = true; }
   if (won) {
     const old = settings.ranks[mission().id]; if (!old || 'SAB'.indexOf(G.rank) < 'SAB'.indexOf(old)) settings.ranks[mission().id] = G.rank;
-    if (G.mission < MISSIONS.length - 1) { settings.far = Math.max(settings.far, G.mission + 1); G.pick = G.mission + 1; }
+    if (G.mission < BONUS - 1) { settings.far = Math.max(settings.far, G.mission + 1); G.pick = G.mission + 1; }
   }
   save();
   army.endAll(won);
@@ -388,17 +399,20 @@ function snapTurn(a) {
   const y = rig.position.y; rig.position.sub(_v).applyAxisAngle(UP, a).add(_v); rig.position.y = y;
   rig.rotation.y += a;
 }
-const BODY = .22, pace = () => L.walk ? 2.6 : 1.6;
+const BODY = .22, pace = () => 2.6;
 function walkGap(x, z) {  // how far this spot is from the middle of the platform
   if (L.walk) return Math.hypot(x, z);
   const [x0, x1] = L.walk_bounds.x, [z0, z1] = L.walk_bounds.z;
   return Math.hypot(x - (x0 + x1) / 2, z - (z0 + z1) / 2);
 }
 function walkable(x, z) {
+  // a gate or a piece of wall that still stands
+  for (const p of L.gates || []) if (phys.get(p.id)?.live !== false && Math.abs(x - p.p[0]) < p.size[0] / 2 + BODY && Math.abs(z - p.p[2]) < p.size[2] / 2 + BODY) return false;
   if (L.walk) { const g = L.walk, i = Math.floor((x - g.x0) / g.cell), j = Math.floor((z - g.z0) / g.cell); return i >= 0 && j >= 0 && i < g.w && j < g.h && g.free[j * g.w + i] === '1'; }
   const [x0, x1] = L.walk_bounds.x, [z0, z1] = L.walk_bounds.z;
   if (x < x0 || x > x1 || z < z0 || z > z1) return false;
-  for (const c of colliders) if (c.max.y > .2 && c.min.y < 1.5 && x > c.min.x - BODY && x < c.max.x + BODY && z > c.min.z - BODY && z < c.max.z + BODY) return false;
+  const f = heightAt(x, z);
+  for (const c of colliders) if (c.tag !== 'dock' && c.max.y > f + .2 && c.min.y < f + 1.5 && x > c.min.x - BODY && x < c.max.x + BODY && z > c.min.z - BODY && z < c.max.z + BODY) return false;
   return true;
 }
 function walk(h, dt) {
@@ -411,10 +425,12 @@ function walk(h, dt) {
   // each axis on its own, so you slide along things; a step that leads back out of an obstacle is always allowed
   if (walkable(head.x + _v.x, head.z) || !walkable(head.x, head.z) && walkGap(head.x + _v.x, head.z) < walkGap(head.x, head.z)) { rig.position.x += _v.x; head.x += _v.x; }
   if (walkable(head.x, head.z + _v.z) || !walkable(head.x, head.z) && walkGap(head.x, head.z + _v.z) < walkGap(head.x, head.z)) { rig.position.z += _v.z; head.z += _v.z; }
+  // the body shoves loose things out of the way
+  phys.kinematic('player', _v2.set(head.x, heightAt(head.x, head.z) + .5, head.z), .3);
 }
 let seat = 0;
 const fitHeight = () => { seat = settings.seated && renderer.xr.isPresenting ? clamp(1.62 - camera.position.y, 0, 1.2) : 0; };
-const feet = dt => { const y = seat + (L.ground ? heightAt(head.x, head.z) : 0); rig.position.y += (y - rig.position.y) * Math.min(1, dt * 12); };
+const feet = dt => { const y = seat + heightAt(head.x, head.z); rig.position.y += (y - rig.position.y) * Math.min(1, dt * 12); };
 function pressButton(i) {
   sound.start(); sound.click(); pulse('left', .3, 20); pulse('right', .3, 20);
   if (i === 0) { settings.hand = settings.hand === 'right' ? 'left' : 'right'; weapons.attach(); }
@@ -436,7 +452,7 @@ function lines(g, s, x, y, size, color, max) {
 }
 function arrows(g, w) {  // shoot them to choose another mission; dark when there is none
   for (const [x, d, s] of [[80, 1, -1], [w - 80, -1, 1]]) {
-    const on = next() + d >= 0 && next() + d <= settings.far;
+    const on = neighbour(d) !== next();
     g.fillStyle = on ? '#ffb347' : '#2a2118'; g.beginPath(); g.moveTo(x + s * 44, 62); g.lineTo(x - s * 30, 18); g.lineTo(x - s * 30, 106); g.closePath(); g.fill();
   }
 }
@@ -508,10 +524,11 @@ function drawPanel() {
 // ---------------------------------------------------------------- loading (everything above must exist by now)
 try {
   const load = (f, k) => new GLTFLoader().loadAsync('assets/' + f, progress(k)).then(slim);
-  const [i1, i2, i3, AUDIO, waves, m1, m2, m3] = await Promise.all([json('assets/models.json'), json('assets/models2.json'), json('assets/models3.json'), json('assets/audio.json'), json('army_waves.json').catch(() => ({})),
-    load('models.glb', 'models'), load('models2.glb', 'models2'), load('models3.glb', 'models3')]);
+  const [i1, i2, i3, AUDIO, waves, m1, m2, m3, beasts] = await Promise.all([json('assets/models.json'), json('assets/models2.json'), json('assets/models3.json'), json('assets/audio.json'), json('army_waves.json').catch(() => ({})),
+    load('models.glb', 'models'), load('models2.glb', 'models2'), load('models3.glb', 'models3'), load('beasts.glb', 'beasts').catch(() => null)]);  // without it the game still plays, only without the two bonus enemies
   ctx.AUDIO = AUDIO; Object.assign(byNumber, waves);
-  files.push(m1.scene, m2.scene, m3.scene);
+  files.push(m1.scene, m2.scene, m3.scene); if (beasts) files.push(beasts.scene);
+  ctx.save = save;
   for (const k of new Set([i1, i2, i3].flatMap(i => Object.keys(i)))) ctx.info[k] = {...i1[k], ...i2[k], ...i3[k]};
   const want = clamp(Math.floor(+new URLSearchParams(location.search).get('mission') || 0) - 1, -1, location.hostname === '127.0.0.1' ? MISSIONS.length - 1 : settings.far);  // ?mission= never skips ahead of what was won (tests run on 127.0.0.1)
   G.mission = want >= 0 ? want : settings.far;
@@ -562,6 +579,7 @@ button.onclick = async () => {
     session.addEventListener('visibilitychange', () => setPaused(session.visibilityState !== 'visible'));
     session.addEventListener('end', () => { if (travel.error) return location.reload(); button.hidden = false; tunnel.visible = false; flatView(); setPaused(G.state !== 'title' && G.state !== 'over'); });
     await renderer.xr.setSession(session);
+    if (session.supportedFrameRates?.includes(90)) session.updateTargetFrameRate(90).catch(() => {});
     button.hidden = true;
     rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0);
     weapons.flat(false); weapons.attach(); setPaused(false); fitted = false;
@@ -580,7 +598,7 @@ function watchFrames(ms) {
   else if (guard.late < 2 && ++guard.good > 12 && guard.level < 2) { guard.level++; guard.good = 0; }
   else if (guard.late >= 2) guard.good = 0;
   guard.n = guard.late = 0;
-  if (guard.set !== guard.level) { guard.set = guard.level; fx.quality(guard.level); renderer.xr.setFoveation([1, .7, .4][guard.level]); }
+  if (guard.set !== guard.level) { guard.set = guard.level; fx.quality(guard.level); renderer.xr.setFoveation([1, .8, .6][guard.level]); }
 }
 
 // ---------------------------------------------------------------- the loop
@@ -620,5 +638,5 @@ window.STEEL = {
     hand: settings.hand, seated: settings.seated, walk: settings.walk, angle: settings.angle, best: settings.best,
     head: head.toArray(), rig: [...rig.position.toArray(), rig.rotation.y], tunnel: tunnel.visible ? tunnel.material.opacity : 0, shot: {...lastShot}, quality: guard.level,
     memory: {...renderer.info.memory}, children: scene.children.length, weapons: weapons.state(), army: army.state(), phys: phys.state()}),
-  test: {mission: n => { settings.far = Math.max(settings.far, n); G.pick = n; go(); }, win: () => { army.test.killAll(); G.wave = G.waves - 1; }, end: endGame, travel, plate: () => plateState.center.set(...plateHit.c).applyMatrix4(plate.matrixWorld).toArray(), buttons: () => buttons.map(b => b.top.toArray()), start: startGame, god: v => { G.invuln = v ? 1e9 : 0; }, wave: n => { army.reset(); G.wave = Math.min(n, G.waves - 1); startWave(); }},
+  test: {mission: n => { settings.far = Math.max(settings.far, n); G.pick = n; go(); }, win: () => { army.test.killAll(); G.wave = G.waves - 1; }, end: endGame, travel, plate: () => plateState.center.set(...plateHit.c).applyMatrix4(plate.matrixWorld).toArray(), buttons: () => buttons.map(b => b.top.toArray()), arrow: dir => (G.pick = neighbour(dir)), start: startGame, god: v => { G.invuln = v ? 1e9 : 0; }, wave: n => { army.reset(); G.wave = Math.min(n, G.waves - 1); startWave(); }},
 };

@@ -1,4 +1,4 @@
-// The 24 missions. place: which world; waves: numbers for army.startWave (army_waves.json, made by simulation, wins when it is there); event: a disaster from events.js; unlock: a weapon that is new from this mission on.
+// The 24 missions of the campaign, and after them the bonus ones: open from the start, with every weapon. place: which world; waves: numbers for army.startWave (army_waves.json, made by simulation, wins when it is there); event: a disaster from events.js; unlock: a weapon that is new from this mission on.
 export const PLACES = {warehouse: {dir: 'assets/', name: 'המחסן'}, border: {dir: 'assets/border/', name: 'הגבול'}, city: {dir: 'assets/city/', name: 'עיר הבירה'}};
 const night = {exposure: .5, tint: [.72, .84, 1.12], sat: .85}, storm = {exposure: .6, tint: [.85, .92, 1.05], sat: .7, fog: .5};
 export const MISSIONS = [
@@ -26,7 +26,10 @@ export const MISSIONS = [
   {id: 'whitenight', place: 'city', name: 'לילה לבן', brief: 'חושך, זרקורים ומטוסים.', grade: night, waves: [{jet: 2, soldier: 6}, {jet: 2, dropship: 2, drone: 5}, {jet: 3, tank: 1, soldier: 6}]},
   {id: 'siege', place: 'city', name: 'המצור', brief: 'הכול מכל הכיוונים. בנו את הצבא הגדול ביותר שלכם.', waves: [{tank: 2, soldier: 8, drone: 5}, {dropship: 2, jet: 2, soldier: 6}, {boss: 1, tank: 2, walker: 2, soldier: 6}]},
   {id: 'leviathan', place: 'city', name: 'לווייתן', brief: 'ספינת הפיקוד שלהם. ארבעה מנועים, ואז הליבה.', waves: [{soldier: 6, drone: 5, jet: 1}, {leviathan: 1, soldier: 6, drone: 4}]},
+  {id: 'kaiju', place: 'city', name: 'גודזילה', brief: 'צבא אחר שלח מפלצת ברזל. ירו בליבה הזוהרת, וכשהפה שלה נטען זוזו הצידה.', waves: [{soldier: 4, drone: 4}, {kaiju: 1, drone: 3}, {soldier: 8, drone: 5, walker: 1}]},
+  {id: 'asteroid', place: 'border', name: 'אסטרואיד', brief: 'משהו נופל מהשמיים. אספו את הנוזל והזריקו אותו לנשק.', waves: [{drone: 3}, {roach: 16}, {roach: 24, soldier: 5}]},
 ];
+export const BONUS = 24;
 export const FIRST = Object.keys(PLACES).map(p => MISSIONS.findIndex(m => m.place === p));
 // everything found up to the furthest mission; replays keep it
 export const unlockedAt = far => ['pistol', ...MISSIONS.slice(0, far + 1).map(m => m.unlock).filter(Boolean)];

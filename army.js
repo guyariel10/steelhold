@@ -2,6 +2,7 @@
 // One skeleton solver (Rig) poses everything in the unit's own space, so hits never wait for three's matrices.
 import * as THREE from 'three';
 import {createAir} from './air.js';
+import {createBeasts} from './beasts.js';
 import {clone as cloneSkinned} from './jsm/utils/SkeletonUtils.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), Q = () => new THREE.Quaternion();
@@ -342,6 +343,7 @@ export function createArmy(ctx) {
   }
   function chest(o, out) {
     if (o.player) { out.copy(head); out.y -= .08; return out; }
+    if (o.beast) { out.copy(o.root.position); out.y += o.aimH; return out; }
     out.copy(o.root.position); out.y += o.prone > .5 ? .25 : DEF[o.type].aim * (1 - o.kneel * .34) * (1 - o.crumple * .6);
     return out;
   }
@@ -376,9 +378,11 @@ export function createArmy(ctx) {
     let best = null, bs = -1e9, sees = false;
     chest(u, _a); if (u.kneel > .5) _a.y += .4;
     const enemy = u.team === 'enemy', p = u.root.position;
-    for (const o of units) {
+    const beasts = air?.beasts || [];
+    for (const o of beasts.length ? units.concat(beasts) : units) {
       if (!o.alive || o.team === u.team || o.rise > 0 || o.entering) continue;
-      const d = o.root.position.distanceTo(p); if (d > (OUT ? enemy ? 40 : 17 : 22)) continue;  // the far field is the player's: allies only hold what comes near
+      // the kaiju is seen from far away; roaches only matter when they are close
+      const d = o.root.position.distanceTo(p) - (o.type === 'kaiju' ? 30 : 0); if (d > (OUT ? enemy ? 40 : 17 : 22)) continue;  // the far field is the player's: allies only hold what comes near
       let s = -d * 1.1 + (o === u.tgt ? 2 : 0) + (o.type === 'crawler' ? 5 : 0) + (o.type === 'boss' ? 2 : 0) + (o.root.position.z > -4 && !enemy ? 3 : 0);
       if (enemy) s += 1.5 - 1.6 * o.eyes; else s -= .9 * o.eyes;
       if (s < bs) continue;
@@ -1304,11 +1308,11 @@ export function createArmy(ctx) {
   function pump(dt) {
     waveT += dt; spawnT -= dt; if (!queue.length || spawnT > 0 || G.state !== 'play') return;
     if (count('enemy') >= MAX_ENEMIES) { spawnT = .5; return; }
-    let i = queue.findIndex(t => DEF[t] ? count('enemy', t) < DEF[t].cap : air.units.filter(u => u.alive && u.type === t).length < 2); if (i < 0) { spawnT = .4; return; }
+    let i = queue.findIndex(t => DEF[t] ? count('enemy', t) < DEF[t].cap : air.units.filter(u => u.alive && u.type === t).length < (air.caps?.[t] || 2)); if (i < 0) { spawnT = .4; return; }
     const type = queue.splice(i, 1)[0]; let u;
     if (type === 'drone' && OUT) { const S = L.spawns.ground, s = S[Math.floor(rnd() * S.length)], c = nav.nearest(s.p[0] + range(-4, 4), s.p[2]), x = nav.x(c), z = nav.z(c); u = spawn('drone', 'enemy', x, gy(x, z) + range(5, 9), z); }
     else if (type === 'drone') { const v = L.vents[Math.floor(rnd() * L.vents.length)]; u = spawn('drone', 'enemy', v[0], v[1] - .1, v[2]); }
-    else if (air?.types.includes(type)) { if (!air.spawn(type)) { queue.unshift(type); spawnT = 1; return; } spawnT = gap || 6; return; }
+    else if (air?.types.includes(type)) { if (!air.spawn(type)) { queue.unshift(type); spawnT = 1; return; } spawnT = air.gaps?.[type] || gap || 6; return; }
     else if (OUT) {
       const n = type === 'tank' ? heavy : type === 'boss' ? wide : nav, near = L.spawns.ground.filter(s => { const c = n.nearest(s.p[0], s.p[2]); return Math.hypot(n.x(c) - s.p[0], n.z(c) - s.p[2]) < 3; }), S = near.length ? near : L.spawns.ground, s = S[Math.floor(rnd() * S.length)], c = n.nearest(s.p[0] + (type === 'tank' ? 0 : range(-1.5, 1.5)), s.p[2] + range(-1, 1)), x = n.x(c), z = n.z(c);
       if (type === 'tank' && units.some(o => o.alive && Math.hypot(o.root.position.x - x, o.root.position.z - z) < 4.5)) { queue.unshift(type); spawnT = 1; return; }
@@ -1557,10 +1561,12 @@ export function createArmy(ctx) {
     else if (u.type === 'medic') u.marks('medic_tool', ['body']);
     else if (u.type === 'tank') u.marks('tank_muzzle', ['barrel', 'pitch']);
   }
-  air = createAir(ctx, {bolt: (from, aim, speed, miss, src) => bolt(src || {rec: 0}, from, aim, speed, miss), spawnSoldier(p, yaw = 0) { const c = nav.nearest(p.x, p.z); if (c < 0) return null; const u = spawn('soldier', 'enemy', nav.x(c), gy(nav.x(c), nav.z(c)), nav.z(c), {yaw, role: 'push'}); if (u) u.moves = 1; return u; },
-    killed(u, by) { stats.killsBy[by === 'player' ? 'player' : by === 'ally' ? 'ally' : 'world']++; if (G.state !== 'play') return; G.kills = (G.kills || 0) + 1; if (by === 'player') ctx.addScore?.(u.def?.score || 0); ctx.addScrap?.(u.def?.scrap || 0); }, dress});
+  const host = {units, hurtAlly: (o, dmg) => hurt(o, dmg, o.root.position, UP, 'body', 'enemy'), stomp: (p, r, dmg, team) => { explode(p, r, dmg, 8, team); if (team === 'enemy' && head.distanceTo(p) < r + 1) ctx.hurtPlayer?.(1); }, bolt: (from, aim, speed, miss, src) => bolt(src || {rec: 0}, from, aim, speed, miss), spawnSoldier(p, yaw = 0) { const c = nav.nearest(p.x, p.z); if (c < 0) return null; const u = spawn('soldier', 'enemy', nav.x(c), gy(nav.x(c), nav.z(c)), nav.z(c), {yaw, role: 'push'}); if (u) u.moves = 1; return u; },
+    killed(u, by) { stats.killsBy[by === 'player' ? 'player' : by === 'ally' ? 'ally' : 'world']++; if (G.state !== 'play') return; G.kills = (G.kills || 0) + 1; if (by === 'player') ctx.addScore?.(u.def?.score || 0); ctx.addScrap?.(u.def?.scrap || 0); }, dress};
+  air = createBeasts(ctx, createAir(ctx, host), host);
   // what a rocket may lock on: everything that flies, tanks and the big walkers
   const locks = [], targets = () => { locks.length = 0; for (const t of air.targets()) locks.push(t); for (const u of units) if (u.alive && u.team === 'enemy' && (u.type === 'tank' || u.type === 'boss' || u.type === 'walker')) locks.push({unit: u, p: chest(u, u.lockP ||= V()), r: u.type === 'walker' ? .6 : 1.2}); return locks; };
   const airstrike = p => !!air.airstrike(p);
-  return {push, targets, airstrike, step, startWave, waveDone, reset, endAll, brief, ray, hurt, explode, rayBolt, popBolt, order, build, aliveEnemies, dispose, units, state, test};
+  const beastTest = () => air.test.beasts;  // for qa/beasts.mjs
+  return {beastTest, push, targets, airstrike, step, startWave, waveDone, reset, endAll, brief, ray, hurt, explode, rayBolt, popBolt, order, build, aliveEnemies, dispose, units, state, test};
 }
