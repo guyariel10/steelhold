@@ -21,7 +21,7 @@ const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 42
 // ---------------------------------------------------------------- settings and record (local storage may be broken: never trust it)
 const KEY = 'steelhold.v1';
 function loadSettings() {
-  const d = {v: 2, hand: 'right', seated: false, walk: true, angle: 0, best: 0, far: 0, ranks: {}};
+  const d = {v: 2, hand: 'right', seated: false, walk: true, angle: 0, best: 0, far: 0, ranks: {}, army: {}};
   try {
     const s = JSON.parse(localStorage.getItem(KEY) || '{}');
     if (!s || typeof s !== 'object') return d;
@@ -29,6 +29,7 @@ function loadSettings() {
            
             angle: [0, 10, 20, -10].includes(s.angle) ? s.angle : 0, best: Number.isFinite(s.best) && s.best >= 0 && s.best < 1e7 ? Math.floor(s.best) : 0,
       far: Number.isInteger(s.far) && s.far >= 0 ? Math.min(s.far, MISSIONS.length - 1) : 0,  // the furthest mission that is open
+      army: Object.fromEntries(['soldier', 'drone', 'turret', 'medic'].map(k => [k, Number.isInteger(s.army?.[k]) && s.army[k] > 0 ? Math.min(s.army[k], 9) : 0])),  // the robots that came through the last win
       ranks: Object.fromEntries(MISSIONS.filter(m => ['S', 'A', 'B'].includes(s.ranks?.[m.id])).map(m => [m.id, s.ranks[m.id]]))};
   } catch { return d; }
 }
@@ -66,7 +67,7 @@ const ctx = {THREE, scene, camera, rig, renderer, head, settings, sound, G, hand
   assets(name) { for (const f of files) { const o = f.getObjectByName(name); if (o) return o; } throw new Error('no model named ' + name); }};
 let plate, board, panelLabel, panelM, buttons = [];
 let L, W, fx, phys, army, weapons, events, colliders;
-const VERSION = 'v5 · 26.12';
+const VERSION = 'v6 · 26.12';
 const byNumber = {};  // army_waves.json: the numbers the simulation found
 
 // ---------------------------------------------------------------- places: one at a time, the old one is thrown away before the next is built
@@ -331,7 +332,7 @@ function startGame() {
   blasts.length = 0;
   G.unlocked = unlockedAt(G.mission >= BONUS ? MISSIONS.length : Math.max(settings.far, G.mission));
   Object.assign(G, {state: 'count', pick: undefined, wave: 0, waves: waves().length, line: 100, score: 0, combo: 0, shield: 3, scrap: Math.min(240, 60 + G.mission * 10), shots: 0, hits: 0, kills: 0, t: 4.2, count: 5, result: '', invuln: 0, record: false, breach: false});
-  events.stop(); army.reset(); phys.reset(); fx.clear(); weapons.reset(); fitHeight();
+  events.stop(); army.reset(); army.muster(settings.army); phys.reset(); fx.clear(); weapons.reset(); fitHeight();
   W.grade?.(mission().grade || {});
   sound.setLevel(1);
 }
@@ -350,6 +351,7 @@ function endGame(won, why = '') {
   G.rank = !won ? 'C' : acc > .6 && G.shield === 3 ? 'S' : acc > .4 ? 'A' : 'B';
   if (G.score > settings.best) { settings.best = G.score; G.record = true; }
   if (won) {
+    settings.army = army.roster();  // a lost mission keeps the army it started with
     const old = settings.ranks[mission().id]; if (!old || 'SAB'.indexOf(G.rank) < 'SAB'.indexOf(old)) settings.ranks[mission().id] = G.rank;
     if (G.mission < BONUS - 1) { settings.far = Math.max(settings.far, G.mission + 1); G.pick = G.mission + 1; }
   }
@@ -706,7 +708,7 @@ addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; cam
 // ---------------------------------------------------------------- hooks for the automatic player (play.mjs) and for debugging
 window.STEEL = {
   ready: true, ctx,
-  state: () => ({state: G.state, place: G.place, mission: G.mission, next: next(), far: settings.far, line: G.line, unlocked: G.unlocked, event: events.state(), wave: G.wave, score: G.score, shield: G.shield, scrap: G.scrap, result: G.result, kills: G.kills, shots: G.shots, hits: G.hits, combo: G.combo, paused,
+  state: () => ({state: G.state, place: G.place, mission: G.mission, next: next(), far: settings.far, kept: settings.army, line: G.line, unlocked: G.unlocked, event: events.state(), wave: G.wave, score: G.score, shield: G.shield, scrap: G.scrap, result: G.result, kills: G.kills, shots: G.shots, hits: G.hits, combo: G.combo, paused,
     hand: settings.hand, seated: settings.seated, walk: settings.walk, angle: settings.angle, best: settings.best,
     head: head.toArray(), rig: [...rig.position.toArray(), rig.rotation.y], tunnel: tunnel.visible ? tunnel.material.opacity : 0, shot: {...lastShot}, quality: guard.level,
     memory: {...renderer.info.memory}, children: scene.children.length, weapons: weapons.state(), army: army.state(), phys: phys.state()}),

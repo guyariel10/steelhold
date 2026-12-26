@@ -1353,6 +1353,9 @@ export function createArmy(ctx) {
     if (no) { if (ctx.sound?.noScrap) say('noScrap'); else say('click'); return false; }
     const b = BUILD[i]; if (ctx.addScrap) ctx.addScrap(-b.price); else G.scrap -= b.price; line.push({kind, t: 0, secs: b.secs, name: b.name}); say('build', BAY); return true;
   }
+  // the army is kept from mission to mission: who is alive (or paid for) at the win walks out of the bay again, free
+  const roster = () => Object.fromEntries(BUILD.map(b => [b.kind, count('ally', b.kind) + line.filter(x => x.kind === b.kind).length + (job?.kind === b.kind ? 1 : 0)]));
+  function muster(have) { let room = MAX_ALLIES; for (const b of BUILD) for (let i = Math.min(have?.[b.kind] || 0, ALLY_MAX[b.kind]); i > 0 && room > 0; i--, room--) line.push({kind: b.kind, t: 0, secs: .35, name: b.name}); }
   function stepBuild(dt) {
     if (!job && line.length) job = line.shift();
     if (job) {
@@ -1571,5 +1574,5 @@ export function createArmy(ctx) {
   const locks = [], targets = () => { locks.length = 0; for (const t of air.targets()) locks.push(t); for (const u of units) if (u.alive && u.team === 'enemy' && (u.type === 'tank' || u.type === 'boss' || u.type === 'walker')) locks.push({unit: u, p: chest(u, u.lockP ||= V()), r: u.type === 'walker' ? .6 : 1.2}); return locks; };
   const airstrike = p => !!air.airstrike(p);
   const beastTest = () => air.test.beasts;  // for qa/beasts.mjs
-  return {blocks, enemiesNear, beastTest, push, targets, airstrike, step, startWave, waveDone, reset, endAll, brief, ray, hurt, explode, rayBolt, popBolt, order, build, aliveEnemies, dispose, units, state, test};
+  return {roster, muster, blocks, enemiesNear, beastTest, push, targets, airstrike, step, startWave, waveDone, reset, endAll, brief, ray, hurt, explode, rayBolt, popBolt, order, build, aliveEnemies, dispose, units, state, test};
 }
