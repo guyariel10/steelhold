@@ -398,7 +398,7 @@ function stepRoom(dt) {
   const gh = gunHand(), oh = offHand();
   if (gh?.source) {  // the gun hand's stick turns, the free hand's stick walks
     const x = gh.source.gamepad?.axes?.[2] || 0;
-    if (Math.abs(x) > .7 && !gh.turned && !climb) { gh.turned = true; snapTurn(-Math.sign(x) * Math.PI / 6); } else if (Math.abs(x) < .3) gh.turned = false;
+    if (Math.abs(x) > .7 && !gh.turned) { gh.turned = true; snapTurn(-Math.sign(x) * Math.PI / 6); } else if (Math.abs(x) < .3) gh.turned = false;
   }
   if (oh?.source) {
     if ((oh.source.gamepad?.buttons?.[5]?.value || 0) > .6 && G.state !== 'title') { holdRestart += dt; if (holdRestart > 1.2) { holdRestart = -1e9; pulse(oh.side, .8, 120); startGame(); } } else holdRestart = 0;
@@ -414,7 +414,8 @@ function stepRoom(dt) {
 }
 function snapTurn(a) {
   camera.getWorldPosition(_v);
-  const y = rig.position.y; rig.position.sub(_v).applyAxisAngle(UP, a).add(_v); rig.position.y = y;
+  const y = rig.position.y, x = rig.position.x, z = rig.position.z; rig.position.sub(_v).applyAxisAngle(UP, a).add(_v); rig.position.y = y;
+  if (climb) { climb.from.x += rig.position.x - x; climb.from.z += rig.position.z - z; }  // turning in the middle of a climb
   rig.rotation.y += a;
 }
 const BODY = .22, pace = run => run ? 4.8 : 2.6;
