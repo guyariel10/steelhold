@@ -205,7 +205,7 @@ export function createFx(ctx) {
       float cover = t.a * vC.a * clamp(vSoft, 0., 1.);
       if (cover < .004) discard;
       vec3 c = vC.rgb * (.3 + t.g * .95);
-      if (vF.w > 0.) { float h = t.r * vF.w; c = c * .25 + (.25 + t.g) * vec3(h * h * 4.2, h * h * h * 1.35, h * h * h * h * h * .2); }
+      if (vF.w > 0.) { float h = t.r * vF.w, h3 = h * h * h; c = c * .12 + (.2 + t.g) * vec3(h3 * 6.4, h3 * h * 2.5, h3 * h3 * .9); }  // sooty at the edges, deep red, then white hot
       gl_FragColor = vec4(enc(toScreen(c)).rgb * cover, cover * (1. - vL.x));
     }`, 6);
   const S = new Float32Array(MAX_P * 20), kinds = new Array(MAX_P).fill(null), order = new Uint16Array(MAX_P), key = new Float32Array(MAX_P);  // x y z vx vy vz age life size r g b a rot spin cell seed
@@ -370,14 +370,14 @@ export function createFx(ctx) {
   }
 
   // ---------------------------------------------------------------- soft shadows under props and robots
-  const PROP_SHADOWS = Math.max(64, (L.props || []).length);
-  const H = family('shadows', quad.clone().rotateX(-Math.PI / 2), PROP_SHADOWS + UNIT_SHADOWS, 8, {...OFFSET, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.OneMinusSrcAlphaFactor}, {}, /* glsl */`
+  const PROP_SHADOWS = Math.max(64, (L.props || []).length), RUBBLE_SHADOWS = 96;  // one for every chunk of physics.js
+  const H = family('shadows', quad.clone().rotateX(-Math.PI / 2), PROP_SHADOWS + UNIT_SHADOWS + RUBBLE_SHADOWS, 8, {...OFFSET, blending: THREE.CustomBlending, blendSrc: THREE.ZeroFactor, blendDst: THREE.OneMinusSrcAlphaFactor}, {}, /* glsl */`
     ${IN(2)} ${LIGHTS_GLSL} varying vec2 vQ; flat varying vec4 vS;
     void main() { vec3 way = iA.xyz - cameraPosition; float far = length(way), soft = .06 + iB.w; vec2 half_ = iB.xy * .5 + soft; vQ = position.xz * 2. * half_; vS = vec4(iB.xy * .5, soft, iA.w * (1. - fogAt(way / far, far))); float tilt = floor((iB.z + 5.) / 10.), yaw = iB.z - tilt * 10., s = sin(yaw), c = cos(yaw);  // the slope along it rides in the tens of the yaw
       gl_Position = iA.w < .01 ? vec4(2., 2., 2., 1.) : projectionMatrix * viewMatrix * vec4(iA.xyz + vec3(vQ.x * c + vQ.y * s, .004 + vQ.y * tilt * .02, -vQ.x * s + vQ.y * c), 1.); }`, /* glsl */`
     varying vec2 vQ; flat varying vec4 vS;
     void main() { vec2 e = 1. - smoothstep(vS.xy - vS.z, vS.xy + vS.z, abs(vQ)); vec2 c = 1. - smoothstep(vec2(0.), vS.xy + vS.z * .5, abs(vQ)); gl_FragColor = vec4(0., 0., 0., vS.w * e.x * e.y * (.72 + .28 * c.x * c.y)); }`, 1);
-  H.g.instanceCount = PROP_SHADOWS + UNIT_SHADOWS;
+  H.g.instanceCount = H.max;
   let shadowsLive = false;
   function contact(i, x, y, z, sx, sz, yaw = 0, strength = 1, soft = .03 + .14 * (1 - strength)) {  // strength 1 = lies on the floor
     if (!(i >= 0 && i < H.max) || !Number.isFinite(x + y + z + sx + sz + yaw + strength)) return;
@@ -394,6 +394,21 @@ export function createFx(ctx) {
       vP = m + side * position.x * 2. * w; vQ = vec3(position.x * 2. * w, t, w); vW = iD.x; gl_Position = dot(vC, vC) < 1e-7 ? vec4(2., 2., 2., 1.) : projectionMatrix * viewMatrix * vec4(vP, 1.); }`, /* glsl */`
     uniform sampler2D uNoise; uniform float time; varying vec3 vQ; varying vec3 vC, vP; flat varying float vW;
     void main() { float x = vQ.x / vQ.z, e = max(0., 1. - x * x), n = texture2D(uNoise, vec2(vP.x + vP.z, vP.y) * .16 + time * vec2(.006, -.004)).g; float v = e * e * (.55 + .9 * n) * (vW > .5 ? smoothstep(0., .1, vQ.y) * (1. - vQ.y) : (1. - vQ.y) * (1. - vQ.y)); gl_FragColor = vec4(vC * v, 0.); }`, 4);
+  // a glow round every lamp that is on: the air itself lights up, as round a real street lamp at dusk. By daylight none
+  const glowList = sun && (L.sun.energy || 0) > 1 ? [] : (L.lamps || []).filter(l => Array.isArray(l.p) && (l.energy || 0) >= 40);
+  const G = family('halos', quad, Math.max(1, glowList.length), 8, {...LAYER, blendDst: THREE.OneFactor}, {}, /* glsl */`
+    ${IN(2)} ${LIGHTS_GLSL} varying vec2 vQ; flat varying vec3 vC;
+    void main() { vec3 to = cameraPosition - iA.xyz; float d = length(to), r = iA.w * (1. + uRain * .7 + uFog.z * .5); to /= max(d, 1e-4);
+      vec3 right = normalize(cross(vec3(0., 1., 0.), to) + vec3(1e-4, 0., 0.)), up = cross(to, right);
+      vQ = position.xy * 2.; float e = min(1., uExpo.g); vC = iB.rgb * iB.w * e * e * (1. - .6 * fogAt(-to, d)) * smoothstep(.8, 3., d);
+      gl_Position = dot(vC, vC) < 1e-6 ? vec4(2., 2., 2., 1.) : projectionMatrix * viewMatrix * vec4(iA.xyz + to * min(.5, d * .4) + (right * vQ.x + up * vQ.y) * r, 1.); }`, /* glsl */`
+    varying vec2 vQ; flat varying vec3 vC; ${LIGHTS_GLSL} ${SCREEN}
+    void main() { float r = length(vQ); if (r > 1.) discard; float a = 1. - r, core = max(0., 1. - r * 5.); gl_FragColor = vec4(enc(toScreen(vC * (a * a * .42 + core * core * 1.8))).rgb, 0.); }`, 4);
+  function drawHalos() {
+    let i = 0;
+    for (const l of glowList) { const m = Math.max(...l.color, .01), big = l.energy >= 500; G.data.set([...l.p, big ? outdoors ? 1.3 : .8 : .45, ...l.color.map(c => c / m), l.out || lampOff.has(l) ? 0 : big ? outdoors ? 1.1 : .4 : .35], i++ * 8); }  // under a roof the air is clearer
+    G.buffer.needsUpdate = true; G.g.instanceCount = i;
+  }
   function drawShafts() {
     let i = 0;
     const put = (a, b, wa, wb, c, k, win) => { F.data.set([...a, wa, ...b, wb, ...c, k, win, 0, 0, 0], i++ * 16); };
@@ -584,7 +599,7 @@ export function createFx(ctx) {
   }
   function lampOut(lamp) {
     if (typeof lamp === 'string') lamp = (L.lamps || []).find(l => l.id === lamp); if (!lamp?.p || lampOff.has(lamp)) return;
-    lampOff.add(lamp); const p = new THREE.Vector3(...lamp.p); W.darken?.(lamp);
+    lampOff.add(lamp); const p = new THREE.Vector3(...lamp.p); W.darken?.(lamp); drawHalos();
     sparks(p, V0.set(0, -1, 0), null, 26); glass(p, V0.set(0, -1, 0)); smoke(p, .25, 2, .35); light(p, [.7, .85, 1], 30, 7, .12);
     const i = lampList.indexOf(lamp); if (i >= 0) { F.data[i * 16 + 11] = 0; F.buffer.needsUpdate = true; }
   }
@@ -612,7 +627,7 @@ export function createFx(ctx) {
   function clear() {
     kinds.fill(null); for (const c of CS) c.t = 0; for (const f of [M, X]) { f.g.instanceCount = f.next = 0; for (const it of f.items) { it.prop = null; it.grow = 0; } }
     for (const T of tracers) T.t = Infinity; beams.clear(); boltList = null; for (const l of lights) l.t = l.now = 0; for (const g of goes) { g.kind = ''; g.turn++; }
-    H.data.fill(0); H.buffer.needsUpdate = true; shadowsLive = false; markerWant = markerOn = 0; rainWant = wetNow = 0; flashT = 9; trails.clear(); O.g.instanceCount = 0; lampOff.clear(); W.relight?.(); drawShafts(); step(0);
+    H.data.fill(0); H.buffer.needsUpdate = true; shadowsLive = false; markerWant = markerOn = 0; rainWant = wetNow = 0; flashT = 9; trails.clear(); O.g.instanceCount = 0; lampOff.clear(); W.relight?.(); drawShafts(); drawHalos(); step(0);
   }
   function dispose() {
     group.removeFromParent(); for (const o of [...lamps3, bounce, day]) if (o) { scene.remove(o); o.dispose(); }
@@ -621,9 +636,9 @@ export function createFx(ctx) {
     U.uLn.value = U.uFlash.value = U.uRain.value = 0;
   }
   for (const T of tracers) T.end = 0;
-  drawShafts(); quality(2);
+  drawShafts(); drawHalos(); quality(2);
   H.mesh.visible = true; renderer.compile(group, ctx.camera, scene); step(0);
 
-  return {impact, muzzle, tracer, explosion, glass, sparks, smoke, fire, steam, jet, spill, scorch, light, lampOut, debrisDust, bolts(list) { boltList = Array.isArray(list) ? list : null; }, beam, hideBeam, shadow, contact, marker, hologram, forget, step, quality, clear, dispose, rain, lightning, plume, contrail, groundDust, firework, distant,
+  return {impact, muzzle, tracer, explosion, glass, sparks, smoke, fire, steam, jet, spill, scorch, light, lampOut, debrisDust, bolts(list) { boltList = Array.isArray(list) ? list : null; }, beam, hideBeam, shadow, contact, rubbleShadow: (i, x, y, z, s, k) => contact(PROP_SHADOWS + UNIT_SHADOWS + i, x, y, z, s, s, 0, k, .03 + s * .3), marker, hologram, forget, step, quality, clear, dispose, rain, lightning, plume, contrail, groundDust, firework, distant,
     state: () => ({particles: alive, chips: chipOut.n, decals: M.g.instanceCount, cracks: X.g.instanceCount, ribbons: nB, lights: U.uLn.value, quality: level, dt: lastStep})};
 }

@@ -149,8 +149,10 @@ export function createWeapons(ctx) {
   // black gear in a dim hall disappears without some extra light; daylight needs none. It follows the room, also when a storm or a blackout dims it
   const glossy = new Set(), GAIN = !L.sun ? 2 : L.sun.energy > 1 ? 1 : 3.5, FULL = scene.environmentIntensity || 1, gain = () => Math.max(scene.environmentIntensity || 0, FULL * .22) * GAIN;
   let gainNow = gain();
-  const gloss = m => { m.envMap = scene.environment; m.envMapIntensity = gainNow; glossy.add(m); };
-  function stepGloss() { const g = gain(); if (Math.abs(g - gainNow) < .01) return; gainNow = g; for (const m of glossy) m.envMapIntensity = g; }
+  const room = ctx.W?.mirror;  // gun metal mirrors the street or hall you stand in, not the bare sky; cloth gloves keep the soft sky light
+  const shine = m => m.envMap === room && room ? .32 / FULL : 1;
+  const gloss = m => { m.envMap = room && m.metalness > .5 ? room : scene.environment; m.envMapIntensity = gainNow * shine(m); glossy.add(m); };
+  function stepGloss() { const g = gain(); if (Math.abs(g - gainNow) < .01) return; gainNow = g; for (const m of glossy) m.envMapIntensity = g * shine(m); }
   const shared = {}, has = n => { try { return !!ctx.assets(n); } catch { return false; } };
   const modelOf = D => (D.standin && !has(D.model) ? D.standin : D.model);
   function studyKind(kind) {
@@ -816,7 +818,7 @@ export function createWeapons(ctx) {
   const chestPoint = out => out.copy(head).addScaledVector(fwd, .13).setY(head.y - .33);
   const atHip = p => p.y < head.y - .42 && Math.hypot(p.x - head.x, p.z - head.z) < .6;
   const hipSide = p => ((p.x - head.x) * right.x + (p.z - head.z) * right.z >= 0 ? 'right' : 'left');
-  const atOwnHip = h => h.p.distanceTo(hipPoint(h.side, _d)) < .3;
+  const atOwnHip = h => h.p.distanceTo(hipPoint(h.side, _d)) < .3;  // a weapon resting there takes fresh ammunition
 
   // ---------------------------------------------------------------- hands: what the buttons do
   function wants(it) { return it && !it.D.charge && (it.D.tube ? it.D.pump && it.st.mag < it.D.cap : !it.st.hasMag && it.st.inserting <= 0); }
@@ -836,18 +838,26 @@ export function createWeapons(ctx) {
     const grip = a.distanceTo(p); return Math.min(grip, a.addScaledVector(b, k).distanceTo(p) + .09);
   }
   const forePoint = (it, out) => { it.root.updateWorldMatrix(true, false); return out.copy(it.S.fore || it.S.muzzle).applyMatrix4(it.root.matrixWorld); };
+  function tableWeapon(p, d) {  // the closest weapon lying about, within d
+    let best = null;
+    for (const it of items) if (it.where === 'table' || it.where === 'loose') { const r = reach(it, p); if (r < d) { d = r; best = it; } }
+    return best;
+  }
   function gripDown(h) {
     if (!h.held && !h.prop && holdTurret(h)) return;
     const o = H[other(h.side)];
-    if (h.item) {
-      const it = h.item;
-      if (atOwnHip(h)) { const inside = holsters[h.side].item; if (inside) { leave(inside); inside.where = 'swap'; } holster(it, h.side); if (inside) take(h, inside); learn('holster'); } else { letFall(it, h.v); learn('drop'); }
+    if (h.item) {  // attaching always leaves the hand empty: whatever was in the way goes back to the table
+      const it = h.item, onTable = tableWeapon(h.p, .18);
+      if (atHip(h.p)) {
+        let side = hipSide(h.p); if (holsters[side].item && !holsters[other(side)].item) side = other(side);
+        const inside = holsters[side].item; if (inside) toTableAny(inside);
+        holster(it, side); learn('holster');
+      } else if (onTable) { toTableAny(it); take(h, onTable); learn('table'); } else { letFall(it, h.v); learn('drop'); }
       return;
     }
     if (h.held || h.prop) return;
     if (o.item?.S.fore && !o.item.fore && forePoint(o.item, _d).distanceTo(h.p) < .16) return holdFore(h, o.item);
-    let best = null, d = .25;
-    for (const it of items) if (it.where === 'table' || it.where === 'loose') { const r = reach(it, h.p); if (r < d) { d = r; best = it; } }
+    const best = tableWeapon(h.p, .25);
     if (best) { if (best.where === 'table') learn('table'); return take(h, best); }
     if (atHip(h.p)) {
       const side = hipSide(h.p), gun = holsters[side].item;

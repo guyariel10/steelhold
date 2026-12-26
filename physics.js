@@ -1027,13 +1027,15 @@ export async function createPhysics(ctx, W) {
     for (let i = 0; i < chunks.length; i++) {
       const c = chunks[i]; if (!c?.live || c.body.isSleeping()) continue;
       const t = c.body.translation(), q = c.body.rotation(); moved = true;
-      if (t.y < -8) { c.live = false; c.body.setEnabled(false); chunkMesh.setMatrixAt(i, GONE); continue; }
+      if (t.y < -8) { c.live = false; c.body.setEnabled(false); chunkMesh.setMatrixAt(i, GONE); say('fx', 'rubbleShadow', i, 0, -50, 0, .01, 0); continue; }
+      const floor = ctx.groundY?.(t.x, t.z) ?? 0;
+      say('fx', 'rubbleShadow', i, t.x, floor, t.z, c.s * 2.4, Math.max(0, 1 - (t.y - floor - c.s) / .5));
       chunkMesh.setMatrixAt(i, _m.compose(_a.set(t.x, t.y, t.z), _q.set(q.x, q.y, q.z, q.w), _b.setScalar(c.s)));
     }
     if (moved) chunkMesh.instanceMatrix.needsUpdate = true;
   }
   function clearDebris() {
-    for (let i = 0; i < chunks.length; i++) if (chunks[i]) { chunks[i].live = false; chunks[i].body.setEnabled(false); chunkMesh.setMatrixAt(i, GONE); }
+    for (let i = 0; i < chunks.length; i++) if (chunks[i]) { chunks[i].live = false; chunks[i].body.setEnabled(false); chunkMesh.setMatrixAt(i, GONE); say('fx', 'rubbleShadow', i, 0, -50, 0, .01, 0); }
     chunkMesh.instanceMatrix.needsUpdate = true;
   }
 

@@ -103,6 +103,9 @@ const fragmentShader = /* glsl */`
       if (k > 0.) { vec2 n = (dn.xy * 2. - 1.) * vec2(nearN, -nearN); N = normalize(G + (T * n.x + B * n.y) * inversesqrt(k)); }
       rough = mix(rough, dn.b, .75 * smoothstep(0., .3, nearN));
     }
+    if (abs(vLW.x - float(FABRIC)) < .5 && dist < 9.) {  // sandbags and tarps: folds and a coarse weave, so close up they are cloth and not clay
+      vec2 q = vP.xz + vP.y * vec2(.71, .53); float cloth = 1. + ((texture2D(uNoise, q * .37).r - .5) * .5 + (texture2D(uNoise, q * 2.3).g - .5) * .55) * (1. - smoothstep(6., 9., dist)); x *= cloth; alb *= cloth;
+    }
     float wet = 0.; vec2 wp = vec2(vP.x - uWetR.x, uWetR.y + uWetR.w - vP.z) / uWetR.zw;  // layout.wetmap
     #ifdef OUTDOORS
       bool painted = vLW.y > 0. && all(lessThan(abs(wp - .5), vec2(.5)));
@@ -133,6 +136,9 @@ const fragmentShader = /* glsl */`
         }
       }
     #endif
+    if (wet > .01 && dist < 18.) {  // water is never a flat mirror: it trembles  (the speeds are whole turns when uTime wraps)
+      vec2 r = texture2D(uNoise, vP.xz * .55 + uTime * vec2(.011, .007)).gb - .5; N = normalize(N + vec3(r.x, 0., r.y) * .14 * wet * (1. - dist / 18.));
+    }
     rough = clamp(rough, .04, 1.);
     float nv = clamp(dot(N, V), 0., 1.), spec = max(vS.z, wet);
     vec3 f0 = mix(vec3(.04), alb, metal), F = f0 + (max(vec3(1. - rough), f0) - f0) * pow(1. - nv, 5.);
@@ -267,7 +273,7 @@ export async function loadWorld(renderer, scene, folder = 'assets/', progress = 
 
   const materials = {};
   function baked(name, map, side, surface) {
-    const m = new THREE.ShaderMaterial({name, uniforms: {...uniforms, map: {value: map}}, vertexShader, fragmentShader, side, defines: {...(outdoors && {OUTDOORS: 1}), ...(name === 'sky' && {SKY: 1})}});
+    const m = new THREE.ShaderMaterial({name, uniforms: {...uniforms, map: {value: map}}, vertexShader, fragmentShader, side, defines: {FABRIC: surfaceIndex('fabric'), ...(outdoors && {OUTDOORS: 1}), ...(name === 'sky' && {SKY: 1})}});
     m.toneMapped = false;  // the look is already in the picture
     m.defaultAttributeValues = {...m.defaultAttributeValues, _mat: [surface], _alb: [.32, .3, .28], uv1: [0, 0]};
     return materials[name] = m;
@@ -340,7 +346,7 @@ export async function loadWorld(renderer, scene, folder = 'assets/', progress = 
     scene.fog = null;
   }
 
-  return {grade, step, dispose, world: gltf.scene, props: props?.scene || null, uniforms, darken, relight,
+  return {grade, step, dispose, mirror: mirror.texture, world: gltf.scene, props: props?.scene || null, uniforms, darken, relight,
     material: (kind = 'props_all') => materials[kind === 'props' && props ? 'props_all' : kind] || materials.props_all || materials.props || Object.values(materials)[0],  // 'props' = for props.glb and its BatchedMesh; or a group's name
     quality(q) { uniforms.uQ.value = q >= 1 ? 1 : 0; uniforms.uEnvK.value = 1; }};
 }

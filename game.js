@@ -66,7 +66,7 @@ const ctx = {THREE, scene, camera, rig, renderer, head, settings, sound, G, hand
   assets(name) { for (const f of files) { const o = f.getObjectByName(name); if (o) return o; } throw new Error('no model named ' + name); }};
 let plate, board, panelLabel, panelM, buttons = [];
 let L, W, fx, phys, army, weapons, events, colliders;
-const VERSION = 'v3 · 26.12';
+const VERSION = 'v4 · 26.12';
 const byNumber = {};  // army_waves.json: the numbers the simulation found
 
 // ---------------------------------------------------------------- places: one at a time, the old one is thrown away before the next is built
@@ -331,7 +331,7 @@ function startGame() {
   blasts.length = 0;
   G.unlocked = unlockedAt(G.mission >= BONUS ? MISSIONS.length : Math.max(settings.far, G.mission));
   Object.assign(G, {state: 'count', pick: undefined, wave: 0, waves: waves().length, line: 100, score: 0, combo: 0, shield: 3, scrap: Math.min(240, 60 + G.mission * 10), shots: 0, hits: 0, kills: 0, t: 4.2, count: 5, result: '', invuln: 0, record: false, breach: false});
-  events.stop(); army.reset(); phys.reset(); fx.clear(); weapons.reset();
+  events.stop(); army.reset(); phys.reset(); fx.clear(); weapons.reset(); fitHeight();
   W.grade?.(mission().grade || {});
   sound.setLevel(1);
 }
@@ -427,14 +427,13 @@ function walkGap(x, z) {  // how far this spot is from the middle of the platfor
 function walkable(x, z) {
   // a gate or a piece of wall that still stands
   for (const p of L.gates || []) if (phys.get(p.id)?.live !== false && Math.abs(x - p.p[0]) < p.size[0] / 2 + BODY && Math.abs(z - p.p[2]) < p.size[2] / 2 + BODY) return false;
-  // sandbags are stepped over: the fortification at the start must not fence the player in
-  const over = c => c.tag === 'cover' && c.max.y - heightAt(x, z) < 1.2;
-  if (colliders.some(c => over(c) && x > c.min.x - .35 && x < c.max.x + .35 && z > c.min.z - .35 && z < c.max.z + .35)) return true;
-  if (L.walk) { const g = L.walk, i = Math.floor((x - g.x0) / g.cell), j = Math.floor((z - g.z0) / g.cell); return i >= 0 && j >= 0 && i < g.w && j < g.h && g.free[j * g.w + i] === '1'; }
+  // sandbags, crates and tables are stepped over: they must never fence the player in, only walls and tall things do
+  const low = c => c.max.y - c.min.y < 1.2;
+  if (L.walk) { if (colliders.some(c => c.tag === 'cover' && low(c) && x > c.min.x - .35 && x < c.max.x + .35 && z > c.min.z - .35 && z < c.max.z + .35)) return true; const g = L.walk, i = Math.floor((x - g.x0) / g.cell), j = Math.floor((z - g.z0) / g.cell); return i >= 0 && j >= 0 && i < g.w && j < g.h && g.free[j * g.w + i] === '1'; }
   const [x0, x1] = L.walk_bounds.x, [z0, z1] = L.walk_bounds.z;
   if (x < x0 || x > x1 || z < z0 || z > z1) return false;
   const f = heightAt(x, z);
-  for (const c of colliders) if (c.tag !== 'dock' && !over(c) && c.max.y > f + .2 && c.min.y < f + 1.5 && x > c.min.x - BODY && x < c.max.x + BODY && z > c.min.z - BODY && z < c.max.z + BODY) return false;
+  for (const c of colliders) if (c.tag !== 'dock' && !low(c) && c.max.y > f + .2 && c.min.y < f + 1.5 && x > c.min.x - BODY && x < c.max.x + BODY && z > c.min.z - BODY && z < c.max.z + BODY) return false;
   return true;
 }
 function walk(h, dt) {
@@ -452,9 +451,19 @@ function walk(h, dt) {
   // the body shoves loose things out of the way
   phys.kinematic('player', _v2.set(head.x, heightAt(head.x, head.z) + .5, head.z), .3);
 }
-let seat = 0;
-const fitHeight = () => { seat = settings.seated && renderer.xr.isPresenting ? clamp(1.62 - camera.position.y, 0, 1.2) : 0; };
-const feet = dt => { const y = seat + heightAt(head.x, head.z); rig.position.y += (y - rig.position.y) * Math.min(1, dt * 12); };
+// eye height: a player sitting down, or a headset that has the floor wrong, must not play as a child among crates
+let seat = 0, low = 0, high = 0, settling = 9;
+const fitHeight = () => {
+  const y = camera.position.y; if (renderer.xr.isPresenting && y === 0) return;  // no tracking yet
+  seat = renderer.xr.isPresenting && (settings.seated || y < 1.4) ? clamp(1.65 - y, 0, 1.7) : 0;
+};
+const feet = dt => {
+  if (settling < 2.5 && (settling += dt) >= 2.5) fitHeight();  // by now the headset is on the head
+  const eyes = seat + camera.position.y;  // sat down, or stood up, after being measured
+  low = renderer.xr.isPresenting && eyes < 1.05 ? low + dt : 0; high = seat > 0 && eyes > 2.05 ? high + dt : 0;
+  if (low > 4 || high > 1.5) { low = high = 0; fitHeight(); }
+  const y = seat + heightAt(head.x, head.z); rig.position.y += (y - rig.position.y) * Math.min(1, dt * 12);
+};
 function pressButton(i) {
   sound.start(); sound.click(); pulse('left', .3, 20); pulse('right', .3, 20);
   if (i === 0) { settings.hand = settings.hand === 'right' ? 'left' : 'right'; weapons.attach(); }
@@ -604,6 +613,7 @@ button.onclick = async () => {
     session.addEventListener('visibilitychange', () => setPaused(session.visibilityState !== 'visible'));
     session.addEventListener('end', () => { if (travel.error) return location.reload(); button.hidden = false; tunnel.visible = false; flatView(); setPaused(G.state !== 'title' && G.state !== 'over'); });
     await renderer.xr.setSession(session);
+    renderer.xr.getReferenceSpace()?.addEventListener?.('reset', () => { settling = 2; });  // the player recentred with the Meta button: measure again
     if (session.supportedFrameRates?.includes(90)) session.updateTargetFrameRate(90).catch(() => {});
     button.hidden = true;
     rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0);
@@ -636,7 +646,7 @@ renderer.setAnimationLoop(now => {
   camera.updateMatrixWorld();
   camera.getWorldPosition(head);
   if (paused && !travel.busy) { drawBoard(); renderer.render(scene, camera); return; }
-  if (xr && !fitted) { fitted = true; fitHeight(); }
+  if (xr && !fitted) { fitted = true; settling = 0; fitHeight(); }
   sound.listener(camera.matrixWorld);
   if (travel.busy) { stepTravel(real); if (travel.step !== 0 && travel.step !== 3) { renderer.render(scene, camera); return; } }
   if (xr) { stepRoom(real); feet(real); }
