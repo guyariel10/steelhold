@@ -19,6 +19,9 @@ const KINDS = {
   rifle: {model: 'rifle', cap: 30, chamber: true, auto: true, gap: 60 / 560, dmg: 1.35, force: 6, spread: .0035, kick: 2.1, rot: 5.2, yaw: 4, travel: .05, lock: .042, spring: 3600, damp: 85, mass: 3.6, buzz: [.8, 42], casing: 'casing_rifle', eject: 1.5, long: true, solo: 1.7},
   shotgun: {model: 'shotgun', cap: 6, chamber: true, tube: true, pump: .07, gap: .12, dmg: .6, force: 3.2, pellets: 9, spread: .036, kick: 5, rot: 15, yaw: 3, travel: 0, spring: 1800, damp: 60, mass: 3.3, buzz: [1, 90], casing: 'shell', eject: 1.2, long: true, solo: 1.35},
   launcher: {model: 'launcher', cap: 6, tube: true, gap: .42, dmg: 6, force: 14, spread: 0, speed: 26, blast: 2.7, kick: 3.8, rot: 11, yaw: 2, travel: 0, spring: 1800, damp: 60, mass: 5, buzz: [1, 70], long: true, solo: 1.35, upright: true},
+  magnum: {model: 'magnum', standin: 'gun', cap: 6, chamber: true, gap: .34, dmg: 4.5, force: 18, spread: .002, kick: 5.2, rot: 17, yaw: 2, travel: 0, spring: 1500, damp: 55, mass: 1.5, buzz: [1, 100], solo: 1.1},
+  flamer: {model: 'flamer', standin: 'smg', cap: 60, chamber: true, auto: true, flame: true, gap: .08, range: 9, dmg: .5, force: .5, spread: .08, kick: .25, rot: .5, yaw: 1, travel: 0, spring: 3000, damp: 90, mass: 3, buzz: [.35, 30], long: true, solo: 1, upright: true},
+  tesla: {model: 'tesla', standin: 'smg', cap: 24, chamber: true, auto: true, zap: true, gap: .22, range: 30, dmg: 2.5, force: 5, spread: 0, kick: 1, rot: 3, yaw: 3, travel: 0, spring: 3000, damp: 85, mass: 3, buzz: [.8, 60], long: true, solo: 1.2},
   // out of doors. standin: the model used until models3 has the real one; feed: seconds at the hip for one round
   railgun: {model: 'railgun', standin: 'rifle', cap: 4, range: 180, pierce: 3, scope: 4, gap: 1.3, dmg: 14, force: 34, spread: 0, kick: 5.5, rot: 9, yaw: 1, travel: 0, spring: 1800, damp: 60, mass: 5.5, buzz: [1, 110], long: true, solo: 1.6},
   rocket: {model: 'rocket', standin: 'launcher', cap: 1, tube: true, feed: .8, rocket: true, gap: .8, dmg: 26, blast: 4.2, force: 26, spread: 0, kick: 4.5, rot: 8, yaw: 2, travel: 0, spring: 1800, damp: 60, mass: 6.5, buzz: [1, 120], long: true, solo: 1.3, upright: true},
@@ -27,8 +30,8 @@ const KINDS = {
 KINDS.rifle.range = 110;
 const MINI = {rate: 24, dmg: .75, force: 5, spread: .011, range: 120, heat: 1 / 6, cool: 1 / 4.5, casing: 'casing_rifle', eject: 1.5};
 // out of doors there are more kinds than slots: the newest that are unlocked come first
-const ORDER = ['rocket', 'railgun', 'designator', 'rifle', 'launcher', 'smg', 'shotgun'];
-const ZERO = {pistol: 12, smg: 12, rifle: 16, shotgun: 10, launcher: 10, railgun: 40, rocket: 40, designator: 40}, GRAV = 9.81;
+const ORDER = ['tesla', 'flamer', 'magnum', 'rocket', 'railgun', 'designator', 'rifle', 'launcher', 'smg', 'shotgun', 'pistol'];
+const ZERO = {magnum: 14, flamer: 6, tesla: 12, pistol: 12, smg: 12, rifle: 16, shotgun: 10, launcher: 10, railgun: 40, rocket: 40, designator: 40}, GRAV = 9.81;
 // where the bare hand sits on the weapon (left hand; the right one is the mirror picture)
 const HOLD = {
   empty: {p: V(), r: [0, 0, 0]},
@@ -195,6 +198,7 @@ export function createWeapons(ctx) {
   }
 
   const items = [], SCOPE_HALF = Math.tan(degToRad(3));
+  let page = 0;  // which of the weapons are on the table
   function makeItem(kind, home) {
     const D = KINDS[kind], S = studyKind(kind), P = modelOf(D);
     const full = S.src.clone(true), root = new THREE.Group(), carrier = new THREE.Group();
@@ -615,14 +619,14 @@ export function createWeapons(ctx) {
     }
     const calm = it.fore ? .42 : D.solo || 1;
     s.slideV = -Math.sqrt(D.spring) * D.travel * 4.4; s.kickV += D.kick * calm; s.rotV += D.rot * calm; s.yawV += between(-1, 1) * D.yaw * calm;
-    if (D.charge) say('beep', from, 1100); else { ctx.fx?.muzzle?.(from, dir, it.kind); say('shotOf', it.kind, from, true); if (!sound?.shotOf) say('shot', from); }
+    if (D.charge) say('beep', from, 1100); else { if (!D.flame && !D.zap) ctx.fx?.muzzle?.(from, dir, it.kind); say('shotOf', it.kind, from, true); if (!sound?.shotOf) say('shot', from); }
     ctx.pulse?.(h.side, ...D.buzz); if (it.fore) ctx.pulse?.(it.fore.side, D.buzz[0] * .6, D.buzz[1]);
     shots++; lastShot.n++; lastShot.side = h.side; from.toArray(lastShot.from); dir.toArray(lastShot.dir);
     if (D.charge) {
       it.aimed.p.toArray(lastShot.point); lastShot.kind = 'strike';
       let coming = true; try { coming = ctx.army.airstrike(it.aimed.p.clone()) !== false; } catch (e) { console.warn('airstrike', e); }
       if (coming) { learn('strike'); say('order'); holo(it.aimed.p); strikeT = 6; } else { s.mag = 1; say('dry', from); }  // no jets are free: nothing is lost
-    } else if (D.rocket) launch(it); else if (D.pierce) pierce(it);
+    } else if (D.zap) lightning(D); else if (D.flame) burn(it, D); else if (D.rocket) launch(it); else if (D.pierce) pierce(it);
     else if (D.speed) {
       const n = freeNade(false);
       if (n) {
@@ -644,6 +648,25 @@ export function createWeapons(ctx) {
     }
     if (D.casing && !D.pump) ejectCasing(it);
     learn('shoot');
+  }
+
+  // lightning hits what it points at, then jumps between the robots around it
+  function lightning(D) {
+    const hit = ctx.fire?.({from, dir, dmg: D.dmg, force: D.force, team: 'player', range: D.range, weapon: 'tesla'});
+    const end = hit ? hit.point.clone() : from.clone().addScaledVector(dir, D.range);
+    ctx.fx?.zap?.(from, end);
+    if (!hit) return;
+    hit.point.toArray(lastShot.point); lastShot.kind = hit.kind;
+    let at = end;
+    for (const c of ctx.army?.enemiesNear?.(end, 5, 3) || []) { if (c.distanceTo(end) < .6) continue; ctx.fx?.zap?.(at, c); ctx.army.explode(c, .5, D.dmg * .7, 2, 'player'); at = c; }
+  }
+  // fire burns every robot in a narrow cone; now and then a real bullet too, so barrels burst and thin things break
+  function burn(it, D) {
+    ctx.fx?.flame?.(from, dir);
+    for (const c of ctx.army?.enemiesNear?.(from, D.range, 8) || []) if (_a.copy(c).sub(from).normalize().dot(dir) > .94) ctx.army.explode(c, .4, D.dmg, .2, 'player');
+    if ((it.burst = ((it.burst || 0) + 1) % 4)) return;
+    const hit = ctx.fire?.({from, dir, dmg: D.dmg, force: D.force, team: 'player', range: D.range, weapon: 'flamer'});
+    if (hit && Math.random() < .35) ctx.fx?.fire?.(hit.point, 2.5, .25);
   }
 
   // ---------------------------------------------------------------- the weapons of the open field
@@ -764,7 +787,12 @@ export function createWeapons(ctx) {
         const len = markTo.length(); markTo.divideScalar(len); hit = aimHit(markAt, markTo, len); markAt.addScaledVector(markTo, hit ? hit.t : len);
       }
     } else { const far = M ? MINI.range : it.D.range || 60; hit = aimHit(markAt, markDir, far); markAt.addScaledVector(markDir, hit ? hit.t : Math.min(far, 40)); }
-    m.position.copy(markAt); m.scale.setScalar(Math.max(.006, markAt.distanceTo(head) * .022)); m.material.color.copy(hit?.enemy ? RED : MARK); m.visible = true;
+    // like a shooter game: a small ring with four lines that never drifts far away; with the eye behind the gun, a big one that turns red
+    let aiming = false;
+    if (!isFlat && !M) { it.muzzle.getWorldPosition(_a); _b.copy(head).sub(_a); const along = _b.dot(markDir); aiming = along < 0 && h.p.distanceTo(head) < .6 && _b.addScaledVector(markDir, -along).length() < .13; }
+    const far = markAt.distanceTo(head), near = Math.min(far, 3);
+    m.position.copy(head).lerp(markAt, far > .01 ? near / far : 1); m.scale.setScalar(Math.max(.006, near * (aiming ? .045 : .02)));
+    m.material.color.copy(hit?.enemy && (aiming || isFlat || M) ? RED : MARK); m.userData.aiming = aiming; (m.userData.at ||= V()).copy(markAt); m.visible = true;
   }
   // the picture in the scope: drawn only while an eye is behind it, every second frame, small and with a very narrow view, so almost nothing of the scene is in it
   let scopeRT = null, scopeOdd = 0; const scopeCam = new THREE.PerspectiveCamera(6, 1, 1, 400);
@@ -1156,6 +1184,16 @@ export function createWeapons(ctx) {
     }
     const s = it?.st;
     h.recoil.position.set(0, s ? s.kick * .2 : 0, s ? s.kick : 0); h.recoil.rotation.set(s ? s.rot : 0, s ? s.yaw : 0, 0);
+    // a barrel does not go into a wall or a crate: the weapon stops at the surface
+    let back = 0;
+    if (it && h.live) {
+      it.muzzle.updateWorldMatrix(true, false); _c.setFromMatrixPosition(it.muzzle.matrixWorld);
+      _c.addScaledVector(_d.set(0, 0, 1).applyQuaternion(h.mount.getWorldQuaternion(_q)), -(h.push || 0));  // where it would be without last frame's push
+      const len = _a.copy(_c).sub(h.p).length(), hit = len > .05 && ctx.phys?.ray?.(h.p, _a.divideScalar(len), len + .02);
+      if (hit) back = Math.min(.6, len + .02 - hit.t);
+    }
+    if (back > .03 && !(h.push > .015)) ctx.pulse?.(h.side, .35, 30);
+    h.push = lerp(h.push || 0, back, .6); h.recoil.position.z += h.push;
   }
 
   // ---------------------------------------------------------------- screens
@@ -1267,9 +1305,8 @@ export function createWeapons(ctx) {
   }
 
   // ---------------------------------------------------------------- the whole kit: start, new game, switching hands
-  const slots = L.table?.kinds ? ORDER : ['smg', 'launcher', 'smg', 'rifle', 'pistol', 'shotgun'], spare = slots.indexOf('pistol');
-  makeItem('pistol', spare < 0 ? 'hip' : spare); makeItem('pistol', 'hip');  // always the first two
-  slots.forEach((kind, i) => { if (i !== spare && KINDS[kind]) try { makeItem(kind, i); } catch (e) { console.warn('no weapon ' + kind, e); } });
+  makeItem('pistol', 'hip'); makeItem('pistol', 'hip');  // always the first two
+  [...ORDER, 'smg'].forEach((kind, i) => { try { makeItem(kind, i); } catch (e) { console.warn('no weapon ' + kind, e); } });
   stockTable(); for (const it of items) if (it.id > 1) toTable(it);
   holster(items[1], other(mainSide)); live(items[1], false);
   take(H[mainSide], items[0]);
@@ -1300,10 +1337,15 @@ export function createWeapons(ctx) {
     h.held = null; h.grenade = null; h.again = false;
     if (all && h.item) letFall(h.item);
   }
-  function stockTable() {
-    if (!L.table?.kinds) return;
-    let n = 0; for (const k of ORDER) for (const it of items) if (it.id > 1 && it.kind === k) it.home = allowed(k) && n < TABLE.length ? n++ : -1;
+  function stockTable() {  // there are more weapons than places on the table: the panel button shows the next ones
+    const open = items.filter(it => it.id > 1 && allowed(it.kind)).sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind));
+    for (const it of items) if (it.id > 1) it.home = -1;
+    for (let i = 0; i < Math.min(TABLE.length, open.length); i++) open[(page * TABLE.length + i) % open.length].home = i;
     for (const it of items) if (it.id > 1 && it.where === 'table') { leave(it); it.where = ''; }
+  }
+  function more() {
+    page++; stockTable();
+    for (const it of items) if (it.id > 1 && (it.where === '' || it.where === 'away') && allowed(it.kind)) toTable(it);
   }
   function reset() {  // a new game: what you hold and carry stays, everything is full again
     for (const h of [H.left, H.right]) emptyHand(h, false);
@@ -1384,7 +1426,7 @@ export function createWeapons(ctx) {
     return true;
   }
   const goHomeNow = it => { goHome(it); if (it.where === 'hand') { leave(it); it.where = ''; toTableAny(it); } };
-  const toTableAny = it => { const h = it.home; if (h === 'hip') it.home = spare; toTable(it); it.home = h; };
+  const toTableAny = it => { if (it.home === 'hip') putAway(it); else toTable(it); };  // a hip pistol has no place there: the table has its own
   const test = {
     turrets: () => turrets.map(M => ({on: M.on, yaw: M.yaw, pitch: M.pitch, spin: M.spin, heat: M.heat, hot: M.hot, hold: {...M.hold}, shots: M.shots, grips: {left: local(gripAt(M, 'left', V())), right: local(gripAt(M, 'right', V()))}})),
     aimTurret(i, p) {  // where both hands must be so that minigun i points at p
@@ -1470,5 +1512,5 @@ export function createWeapons(ctx) {
   }
 
   attach();
-  return {step, dispose, torch, attach, reset, newWave, flat, flatFire: d => { flatState.down = !!d; }, flatReload, setVisible, state, test};
+  return {more, step, dispose, torch, attach, reset, newWave, flat, flatFire: d => { flatState.down = !!d; }, flatReload, setVisible, state, test};
 }

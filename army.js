@@ -516,6 +516,8 @@ export function createArmy(ctx) {
   // ---------------------------------------------------------------- bullets that meet units
   const RAY = {t: 0, unit: null, zone: '', bone: '', p: V()};
   const centre = (u, h) => world(u, u.rig.point(h.i, h.off, h.c));
+  const blocks = (x, z, pad) => units.some(u => u.alive && u.type !== 'drone' && Math.hypot(u.root.position.x - x, u.root.position.z - z) < pad + .2);
+  const enemiesNear = (p, r, n) => units.filter(u => u.alive && u.team === 'enemy' && u.root.position.distanceTo(p) < r + 2).map(u => chest(u, V())).filter(c => c.distanceTo(p) < r).sort((a, b) => a.distanceTo(p) - b.distanceTo(p)).slice(0, n);
   function ray(o, d, max = 60, ignoreTeam = '', aimed = true) {
     let bt = max; RAY.unit = null;
     for (const u of units) {
@@ -1569,5 +1571,5 @@ export function createArmy(ctx) {
   const locks = [], targets = () => { locks.length = 0; for (const t of air.targets()) locks.push(t); for (const u of units) if (u.alive && u.team === 'enemy' && (u.type === 'tank' || u.type === 'boss' || u.type === 'walker')) locks.push({unit: u, p: chest(u, u.lockP ||= V()), r: u.type === 'walker' ? .6 : 1.2}); return locks; };
   const airstrike = p => !!air.airstrike(p);
   const beastTest = () => air.test.beasts;  // for qa/beasts.mjs
-  return {beastTest, push, targets, airstrike, step, startWave, waveDone, reset, endAll, brief, ray, hurt, explode, rayBolt, popBolt, order, build, aliveEnemies, dispose, units, state, test};
+  return {blocks, enemiesNear, beastTest, push, targets, airstrike, step, startWave, waveDone, reset, endAll, brief, ray, hurt, explode, rayBolt, popBolt, order, build, aliveEnemies, dispose, units, state, test};
 }

@@ -228,6 +228,7 @@ export async function createPhysics(ctx, W) {
   }
   const trisOf = g => { const M = g.attributes._mat, I = g.index; if (!M) return null; const a = new Uint8Array(I.count / 3); for (let i = 0; i < a.length; i++) a[i] = Math.round(M.getX(I.getX(i * 3))); return a; };
   world.queryPipeline.update(world.colliders);
+  const loot = (L.props ?? []).filter(e => /^(can|bottle|tool|spraycan|mug|valve|hardhat|radio)$/.test(e.type) && byName.get(e.id)).map(e => ({g: merged(byName.get(e.id)), e})).filter(l => l.g);
   for (const [index, e] of (L.props ?? []).entries()) {
     const node = byName.get(e.id), g = node && merged(node);
     if (!g) { console.warn('physics: no model for prop ' + e.id); continue; }
@@ -260,11 +261,21 @@ export async function createPhysics(ctx, W) {
       t.pieces.push(w);
     });
     if (parts.length > 1 && (does.parts || COMPOSITE.test(e.type ?? ''))) compose(t, parts);
+    if (loot.length && t.pieces.length && /^(box|crate|ammobox|toolbox)$/.test(e.type ?? '')) for (let i = 0; i < 3; i++) {
+      const {g: m, e: from} = loot[(index + i * 3) % loot.length], mid = t.box.getCenter(V());
+      const w = makeThing({id: `${e.id}*${i}`, type: from.type, surface: from.surface ?? 'metal', mass: .25, box: m.geometry.boundingBox, whole: t});
+      w.local = new THREE.Matrix4().makeTranslation(mid.x + (i - 1) * .1, mid.y + (i % 2) * .06, mid.z);
+      w.p.copy(t.p); w.q.copy(t.q); w.live = false;
+      addBody(w, RAPIER.RigidBodyDesc.dynamic(), m.geometry, false, 'hull');
+      w.body.setEnabled(false);
+      pictures.push({...m, thing: w, slot: 'slot'});
+      t.pieces.push(w);
+    }
     props.push(t); byId.set(t.id, t);
   }
   const batches = new Map(), stage = new THREE.Group();
   stage.name = 'props';
-  for (const pic of pictures) { const b = batches.get(pic.material) ?? {n: 0, v: 0, i: 0}; b.n++; b.v += pic.geometry.attributes.position.count; b.i += pic.geometry.index.count; batches.set(pic.material, b); }
+  for (const pic of pictures) { const b = batches.get(pic.material) ?? {n: 0, v: 0, i: 0, seen: new Set()}; b.n++; if (!b.seen.has(pic.geometry)) { b.seen.add(pic.geometry); b.v += pic.geometry.attributes.position.count; b.i += pic.geometry.index.count; } batches.set(pic.material, b); }
   for (const [material, b] of batches) {
     b.mesh = new THREE.BatchedMesh(b.n, b.v, b.i, material);
     b.mesh.sortObjects = false; b.mesh.frustumCulled = false;  // each prop is culled on its own; the box of all of them moves
@@ -273,7 +284,7 @@ export async function createPhysics(ctx, W) {
   }
   for (const pic of pictures) {
     const mesh = batches.get(pic.material).mesh;
-    pic.thing[pic.slot] = {mesh, id: mesh.addInstance(mesh.addGeometry(pic.geometry)), on: null};
+    pic.thing[pic.slot] = {mesh, id: mesh.addInstance(pic.geometry.userData.at ??= mesh.addGeometry(pic.geometry)), on: null};
     pic.geometry.dispose();
   }
   pictures.length = 0;
@@ -618,6 +629,7 @@ export async function createPhysics(ctx, W) {
       t.sparks = 1.4; t.sparkAt = V().copy(p).sub(t.p).applyQuaternion(_q.copy(t.q).invert()); busy.add(t);
     }
     if (does.spark && !t.broken) { say('fx', 'sparks', p, back, dir); t.sparks = 2.2; t.sparkAt = V().copy(p).sub(t.p).applyQuaternion(_q.copy(t.q).invert()); busy.add(t); }
+    if (t.type === 'fusebox' && !t.broken) { t.sparks = 5; say('sound', 'zap', p); say('fx', 'zap', p, _c.copy(p).addScaledVector(back, 1.2), .3); }
     if (does.spill && !t.spilled) { t.spilled = true; const g = floorUnder(t.p, V(), t.body); if (g) say('fx', 'spill', g, e.color ?? (does.explode ? 0x2a1c08 : 0x1a2226)); }
     if (does.steam && !t.steamed) {
       t.steamed = true; t.steam = 8; const out = back.clone().addScaledVector(UP, .3).normalize();
@@ -846,6 +858,11 @@ export async function createPhysics(ctx, W) {
       const v = t.body.linvel(), s = Math.hypot(v.x, v.y, v.z); if (s > 9) t.body.setLinvel({x: v.x * 9 / s, y: v.y * 9 / s, z: v.z * 9 / s}, true);
       const w = t.body.angvel(), a = Math.hypot(w.x, w.y, w.z); if (a > 13) t.body.setAngvel({x: w.x * 13 / a, y: w.y * 13 / a, z: w.z * 13 / a}, true);
       if (t.spray <= 0) { burst(t); return; }
+    }
+    if (t.type === 'fusebox' && t.sparks > 0 && rnd() < dt * 9) {
+      const at = V().copy(t.sparkAt).applyQuaternion(t.q).add(t.p), c = ctx.army?.enemiesNear?.(at, 4.5, 1)?.[0];
+      const to = c ?? V(at.x + (rnd() - .5) * 2.4, at.y - rnd() * 1.6, at.z + (rnd() - .5) * 2.4);
+      say('fx', 'zap', at, to); if (c) ctx.army.explode(c, .4, 1.2, 1, 'player'); if (rnd() < .3) say('sound', 'zap', at);
     }
     if (t.sparks > 0) { t.sparks -= dt; if (rnd() < dt * 7) { const at = _c.copy(t.sparkAt).applyQuaternion(t.q).add(t.p); say('fx', 'sparks', at, UP, _b.set(rnd() - .5, -.4, rnd() - .5).normalize()); } }
     if (t.steam > 0 && (t.steam -= dt) <= 0) { t.hiss?.stop?.(); t.hissFx?.stop?.(); t.hiss = t.hissFx = null; }
@@ -1088,7 +1105,20 @@ export async function createPhysics(ctx, W) {
     room.tri = null; events.free(); world.free();
   }
 
-  return {dispose, push, quake, wake, world, ray, hit, explode, debris, body, remove, grab, release, kinematic, nearProp, reset, step, props, get: id => byId.get(id), held, stage, lost,
+  // the top of the highest heavy thing that stands on this spot, or null: the player walks into those, never through them
+  const solid = new THREE.Box3(), solidM = new THREE.Matrix4();
+  function blockTop(x, z, floor, pad) {
+    let top = null;
+    for (const t of things) {
+      if (!t.live || t.hand || t.hangs || t.whole || t.mass < 6 || Math.abs(t.p.x - x) > 6 || Math.abs(t.p.z - z) > 6) continue;
+      solid.copy(t.box).applyMatrix4(solidM.compose(t.p, t.q, ONE));
+      if (/^(tree|streetlamp|trafficlight|sunshade|floodlight|flag)$/.test(t.type)) { solid.min.x = t.p.x - .2; solid.max.x = t.p.x + .2; solid.min.z = t.p.z - .2; solid.max.z = t.p.z + .2; solid.min.y = Math.min(solid.min.y, floor); }  // only the trunk or pole, not the air under the crown
+      if (x > solid.min.x - pad && x < solid.max.x + pad && z > solid.min.z - pad && z < solid.max.z + pad && solid.max.y > floor + .25 && solid.min.y < floor + 1.5) top = top === null ? solid.max.y : Math.max(top, solid.max.y);
+    }
+    return top;
+  }
+
+  return {blockTop, dispose, push, quake, wake, world, ray, hit, explode, debris, body, remove, grab, release, kinematic, nearProp, reset, step, props, get: id => byId.get(id), held, stage, lost,
     state: () => dead ? {dead} : ({props: props.length, things: things.length, awake, frozen: frozen.size, loose: loose.size, movers: movers.size, busy: busy.size, broken: props.filter(t => t.broken).length, touched: props.filter(t => t.touched).length,
       pieces: things.filter(t => t.whole && t.live).length, putAway: put, nan: bad, ms: +ms.toFixed(3), msMax: +msMax.toFixed(2), bodies: world.bodies.len(), colliders: world.colliders.len(), joints: world.impulseJoints.len(), tris: room.tri.length, touchTris: room.touch})};
 }

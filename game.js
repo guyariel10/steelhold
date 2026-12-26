@@ -53,7 +53,7 @@ const rig = new THREE.Group();
 rig.add(camera);
 scene.add(rig);
 const sound = new Sound();
-const SHARE = {world: .3, props: .25, models: .1, models2: .2, models3: .15}, got = {};  // rough share of the download
+const SHARE = {world: .3, props: .25, models: .1, models2: .2, models3: .15, models5: .05}, got = {};  // rough share of the download
 const progress = key => e => { got[key] = e.total ? e.loaded / e.total : 0; travel.part = (Object.entries(SHARE).reduce((n, [k, s]) => n + s * (got[k] || 0), 0)); bar.style.width = Math.round(travel.part * 100) + '%'; };
 const travel = {part: 0, to: -1, a: 0, busy: false, error: ''};
 
@@ -66,7 +66,7 @@ const ctx = {THREE, scene, camera, rig, renderer, head, settings, sound, G, hand
   assets(name) { for (const f of files) { const o = f.getObjectByName(name); if (o) return o; } throw new Error('no model named ' + name); }};
 let plate, board, panelLabel, panelM, buttons = [];
 let L, W, fx, phys, army, weapons, events, colliders;
-const VERSION = 'v4 · 26.12';
+const VERSION = 'v5 · 26.12';
 const byNumber = {};  // army_waves.json: the numbers the simulation found
 
 // ---------------------------------------------------------------- places: one at a time, the old one is thrown away before the next is built
@@ -274,9 +274,9 @@ function buildRoom() {
   panelLabel = screen(L.panel.label[2], L.panel.label[3], 512, 120);
   const lift = labelLift();
   add(panelLabel.mesh, true).matrix.copy(panelM).multiply(new THREE.Matrix4().makeTranslation(L.panel.label[0], L.panel.label[1], lift));
-  buttons = L.panel.buttons.map(([x, y], i) => {
+  buttons = [-.14, -.07, 0, .07, .14].map(x => [x, L.panel.buttons[0][1]]).map(([x, y], i) => {
     const b = add(ctx.assets('button').clone());
-    b.material = b.material.clone(); b.material.color.setHex(BUTTON_TINT[i]);
+    b.material = b.material.clone(); b.material.color.setHex(BUTTON_TINT[i % BUTTON_TINT.length]);
     // the cap's up is the panel's normal; it stands on its yellow collar, 12 mm above the face plate
     const base = panelM.clone().multiply(new THREE.Matrix4().makeBasis(V(1, 0, 0), V(0, 0, 1), V(0, -1, 0)).setPosition(x, y, .012));
     b.matrix.copy(base);
@@ -309,7 +309,7 @@ function go() {  // the plate, or the door: start the chosen mission, travel fir
 function travelTo(place, start) {
   if (travel.busy) return;
   Object.assign(travel, {busy: true, a: 0, place, start, part: 0, error: '', step: 0}); for (const k in got) delete got[k];
-  got.models = got.models2 = got.models3 = 1;
+  got.models = got.models2 = got.models3 = got.models5 = 1;
   G.state = 'travel'; sound.setLevel(0);
 }
 function stepTravel(dt) {
@@ -322,7 +322,7 @@ async function move() {
   try {
     leavePlace();
     await enterPlace(travel.place);
-    rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0); fitHeight(); weapons.attach(); weapons.flat(!renderer.xr.isPresenting);
+    climb = null; rig.position.set(0, 0, 0); rig.rotation.set(0, 0, 0); fitHeight(); weapons.attach(); weapons.flat(!renderer.xr.isPresenting);
     travel.step = 3; if (travel.start) startGame(); else G.state = 'title';
   } catch (e) { console.error(e); travel.error = e.message; }  // the page is still there: the player can leave VR and load again
 }
@@ -398,12 +398,12 @@ function stepRoom(dt) {
   const gh = gunHand(), oh = offHand();
   if (gh?.source) {  // the gun hand's stick turns, the free hand's stick walks
     const x = gh.source.gamepad?.axes?.[2] || 0;
-    if (Math.abs(x) > .7 && !gh.turned) { gh.turned = true; snapTurn(-Math.sign(x) * Math.PI / 6); } else if (Math.abs(x) < .3) gh.turned = false;
+    if (Math.abs(x) > .7 && !gh.turned && !climb) { gh.turned = true; snapTurn(-Math.sign(x) * Math.PI / 6); } else if (Math.abs(x) < .3) gh.turned = false;
   }
   if (oh?.source) {
     if ((oh.source.gamepad?.buttons?.[5]?.value || 0) > .6 && G.state !== 'title') { holdRestart += dt; if (holdRestart > 1.2) { holdRestart = -1e9; pulse(oh.side, .8, 120); startGame(); } } else holdRestart = 0;
   }
-  if (oh?.source && settings.walk) walk(oh, dt); else tunnel.visible = false;
+  if (climb) stepClimb(dt); else if (oh?.source && settings.walk) walk(oh, dt); else tunnel.visible = false;
   buttons.forEach((b, i) => {  // touch them with either hand
     let near = 9;
     for (const h of Object.values(hands)) if (h.source) { h.grip.getWorldPosition(_v); near = Math.min(near, _v.distanceTo(b.top)); }
@@ -424,32 +424,66 @@ function walkGap(x, z) {  // how far this spot is from the middle of the platfor
   const [x0, x1] = L.walk_bounds.x, [z0, z1] = L.walk_bounds.z;
   return Math.hypot(x - (x0 + x1) / 2, z - (z0 + z1) / 2);
 }
-function walkable(x, z) {
-  // a gate or a piece of wall that still stands
-  for (const p of L.gates || []) if (phys.get(p.id)?.live !== false && Math.abs(x - p.p[0]) < p.size[0] / 2 + BODY && Math.abs(z - p.p[2]) < p.size[2] / 2 + BODY) return false;
-  // sandbags, crates and tables are stepped over: they must never fence the player in, only walls and tall things do
-  const low = c => c.max.y - c.min.y < 1.2;
-  if (L.walk) { if (colliders.some(c => c.tag === 'cover' && low(c) && x > c.min.x - .35 && x < c.max.x + .35 && z > c.min.z - .35 && z < c.max.z + .35)) return true; const g = L.walk, i = Math.floor((x - g.x0) / g.cell), j = Math.floor((z - g.z0) / g.cell); return i >= 0 && j >= 0 && i < g.w && j < g.h && g.free[j * g.w + i] === '1'; }
-  const [x0, x1] = L.walk_bounds.x, [z0, z1] = L.walk_bounds.z;
-  if (x < x0 || x > x1 || z < z0 || z > z1) return false;
-  const f = heightAt(x, z);
-  for (const c of colliders) if (c.tag !== 'dock' && !low(c) && c.max.y > f + .2 && c.min.y < f + 1.5 && x > c.min.x - BODY && x < c.max.x + BODY && z > c.min.z - BODY && z < c.max.z + BODY) return false;
-  return true;
+const CLIMB = 1.35, inside = (c, x, z, pad) => x > c.min.x - pad && x < c.max.x + pad && z > c.min.z - pad && z < c.max.z + pad;
+// how high above the floor the solid thing on this spot reaches: null = free, anything over CLIMB = a wall
+function solidTop(x, z) {
+  const f = heightAt(x, z); let top = null;
+  const put = y => { if (top === null || y - f > top) top = y - f; };
+  for (const p of L.gates || []) if (phys.get(p.id)?.live !== false && Math.abs(x - p.p[0]) < p.size[0] / 2 + BODY && Math.abs(z - p.p[2]) < p.size[2] / 2 + BODY) put(f + 9);
+  if (L.walk) {
+    const g = L.walk, i = Math.floor((x - g.x0) / g.cell), j = Math.floor((z - g.z0) / g.cell);
+    if (i < 0 || j < 0 || i >= g.w || j >= g.h) return 9;
+    if (g.free[j * g.w + i] !== '1') {  // the grid does not say what is there: a low collider means it can be climbed
+      const c = colliders.find(c => c.max.y - c.min.y <= CLIMB && inside(c, x, z, .45));
+      put(c ? c.max.y : f + 9);
+    }
+  } else {
+    const [x0, x1] = L.walk_bounds.x, [z0, z1] = L.walk_bounds.z;
+    if (x < x0 || x > x1 || z < z0 || z > z1) return 9;
+    for (const c of colliders) if (c.tag !== 'dock' && c.max.y > f + .2 && c.min.y < f + 1.5 && inside(c, x, z, BODY)) put(c.max.y);
+  }
+  const y = phys.blockTop(x, z, f, BODY); if (y !== null) put(y);
+  return top;
+}
+const walkable = (x, z) => solidTop(x, z) === null && !army.blocks(x, z, BODY);
+// walking on into something low: up, over and down on the other side
+let climb = null, shove = 0;
+function findClimb(dx, dz) {
+  let top = 0; const f = heightAt(head.x, head.z);
+  for (let d = .1; d <= 4.2; d += .1) {
+    const x = head.x + dx * d, z = head.z + dz * d, at = solidTop(x, z), s = at === null ? null : at + heightAt(x, z) - f;  // measured from where the player stands, not from the floor beyond an edge
+    if (s === null) { if (top) return {t: 0, secs: .6 + d * .2, dx: dx * d, dz: dz * d, from: rig.position.clone(), hx: head.x, hz: head.z, up: Math.max(.35, top * .75)}; if (d > .5) return null; }
+    else if (s > CLIMB) return null;
+    else top = Math.max(top, s);
+  }
+  return null;
+}
+function stepClimb(dt) {
+  const k = Math.min(1, (climb.t += dt / climb.secs)), e = k * k * (3 - 2 * k);
+  const x = climb.hx + climb.dx * e, z = climb.hz + climb.dz * e;
+  rig.position.set(climb.from.x + climb.dx * e, seat + heightAt(x, z) + climb.up * Math.sin(Math.PI * k), climb.from.z + climb.dz * e);
+  tunnel.visible = true; tunnel.material.opacity = .55 * Math.sin(Math.PI * k);
+  if (k === 1) { climb = null; sound.footstep?.(_v2.set(x, heightAt(x, z), z)); }
 }
 function walk(h, dt) {
   const ax = h.source.gamepad?.axes || [], x = ax[2] || 0, y = ax[3] || 0, m = Math.hypot(x, y);
   tunnel.visible = m > .15; tunnel.material.opacity = clamp((m - .15) * 1.4, 0, .9);
-  if (m <= .15) return;
+  if (m <= .15) { shove = 0; return; }
   camera.getWorldDirection(_v).setY(0).normalize();
   _v2.crossVectors(_v, UP);
   const speed = pace(h.source.gamepad?.buttons?.[3]?.pressed);  // pressing the stick in runs
   _v.multiplyScalar(-y * speed * dt).addScaledVector(_v2, x * speed * dt);
   if ((strode += _v.length()) > .8) { strode = 0; sound.footstep?.(_v2.set(head.x, heightAt(head.x, head.z), head.z)); }
   // each axis on its own, so you slide along things; a step that leads back out of an obstacle is always allowed
-  if (walkable(head.x + _v.x, head.z) || !walkable(head.x, head.z) && walkGap(head.x + _v.x, head.z) < walkGap(head.x, head.z)) { rig.position.x += _v.x; head.x += _v.x; }
-  if (walkable(head.x, head.z + _v.z) || !walkable(head.x, head.z) && walkGap(head.x, head.z + _v.z) < walkGap(head.x, head.z)) { rig.position.z += _v.z; head.z += _v.z; }
+  const stuck = !walkable(head.x, head.z), want = _v.length(), dx = _v.x / (want || 1), dz = _v.z / (want || 1);
+  let went = 0;
+  if (walkable(head.x + _v.x, head.z) || stuck && walkGap(head.x + _v.x, head.z) < walkGap(head.x, head.z)) { rig.position.x += _v.x; head.x += _v.x; went += _v.x * _v.x; }
+  if (walkable(head.x, head.z + _v.z) || stuck && walkGap(head.x, head.z + _v.z) < walkGap(head.x, head.z)) { rig.position.z += _v.z; head.z += _v.z; went += _v.z * _v.z; }
+  // pushing against something for a moment climbs it
+  shove = Math.sqrt(went) < want * .5 ? shove + dt : 0;
+  if (shove > .25) { shove = 0; if (climb = findClimb(dx, dz)) { sound.footstep?.(_v2.set(head.x, heightAt(head.x, head.z), head.z)); for (const g of Object.values(hands)) g.source?.gamepad?.hapticActuators?.[0]?.pulse?.(.6, 120); } }
   // the body shoves loose things out of the way
-  phys.kinematic('player', _v2.set(head.x, heightAt(head.x, head.z) + .5, head.z), .3);
+  phys.kinematic('player', _v2.set(head.x, heightAt(head.x, head.z) + .5, head.z), .2);
 }
 // eye height: a player sitting down, or a headset that has the floor wrong, must not play as a child among crates
 let seat = 0, low = 0, high = 0, settling = 9;
@@ -462,10 +496,12 @@ const feet = dt => {
   const eyes = seat + camera.position.y;  // sat down, or stood up, after being measured
   low = renderer.xr.isPresenting && eyes < 1.05 ? low + dt : 0; high = seat > 0 && eyes > 2.05 ? high + dt : 0;
   if (low > 4 || high > 1.5) { low = high = 0; fitHeight(); }
+  if (climb) return;
   const y = seat + heightAt(head.x, head.z); rig.position.y += (y - rig.position.y) * Math.min(1, dt * 12);
 };
 function pressButton(i) {
   sound.start(); sound.click(); pulse('left', .3, 20); pulse('right', .3, 20);
+  if (i === 4) { weapons.more(); return; }
   if (i === 0) { settings.hand = settings.hand === 'right' ? 'left' : 'right'; weapons.attach(); }
   if (i === 1) { settings.seated = !settings.seated; fitHeight(); }
   if (i === 2) settings.walk = !settings.walk;
@@ -546,10 +582,10 @@ function drawPanel() {
   const g = panelLabel.g, w = panelLabel.w, h = panelLabel.h;
   g.fillStyle = '#111316'; g.fillRect(0, 0, w, h);
   g.direction = 'rtl';
-  const items = [['יד', settings.hand === 'right' ? 'ימין' : 'שמאל'], ['ישיבה', settings.seated ? 'פועל' : 'כבוי'], ['הליכה', settings.walk ? 'פועל' : 'כבוי'], ['זווית', `${settings.angle}°`]];
+  const items = [['יד', settings.hand === 'right' ? 'ימין' : 'שמאל'], ['ישיבה', settings.seated ? 'פועל' : 'כבוי'], ['הליכה', settings.walk ? 'פועל' : 'כבוי'], ['זווית', `${settings.angle}°`], ['נשקים', 'עוד']];
   // the buttons sit left to right in the room; draw each label under its own button
   items.forEach(([a, b], i) => {
-    const x = (i + .5) * w / 4;
+    const x = (i + .5) * w / 5;
     text(g, a, x, 38, 34, '#e9e2d0'); text(g, b, x, 86, 30, '#f0b43c', 'center', 600);
   });
   panelLabel.t.needsUpdate = true;
@@ -558,12 +594,12 @@ function drawPanel() {
 // ---------------------------------------------------------------- loading (everything above must exist by now)
 try {
   const load = (f, k) => new GLTFLoader().loadAsync('assets/' + f, progress(k)).then(slim);
-  const [i1, i2, i3, AUDIO, waves, m1, m2, m3, beasts] = await Promise.all([json('assets/models.json'), json('assets/models2.json'), json('assets/models3.json'), json('assets/audio.json'), json('army_waves.json').catch(() => ({})),
-    load('models.glb', 'models'), load('models2.glb', 'models2'), load('models3.glb', 'models3'), load('beasts.glb', 'beasts').catch(() => null)]);  // without it the game still plays, only without the two bonus enemies
+  const [i1, i2, i3, i5, AUDIO, waves, m1, m2, m3, m5, beasts] = await Promise.all([json('assets/models.json'), json('assets/models2.json'), json('assets/models3.json'), json('assets/models5.json'), json('assets/audio.json'), json('army_waves.json').catch(() => ({})),
+    load('models.glb', 'models'), load('models2.glb', 'models2'), load('models3.glb', 'models3'), load('models5.glb', 'models5'), load('beasts.glb', 'beasts').catch(() => null)]);  // without it the game still plays, only without the two bonus enemies
   ctx.AUDIO = AUDIO; Object.assign(byNumber, waves);
-  files.push(m1.scene, m2.scene, m3.scene); if (beasts) files.push(beasts.scene);
+  files.push(m1.scene, m2.scene, m3.scene, m5.scene); if (beasts) files.push(beasts.scene);
   ctx.save = save;
-  for (const k of new Set([i1, i2, i3].flatMap(i => Object.keys(i)))) ctx.info[k] = {...i1[k], ...i2[k], ...i3[k]};
+  for (const k of new Set([i1, i2, i3, i5].flatMap(i => Object.keys(i)))) ctx.info[k] = {...i1[k], ...i2[k], ...i3[k], ...i5[k]};
   const want = clamp(Math.floor(+new URLSearchParams(location.search).get('mission') || 0) - 1, -1, location.hostname === '127.0.0.1' ? MISSIONS.length - 1 : settings.far);  // ?mission= never skips ahead of what was won (tests run on 127.0.0.1)
   G.mission = want >= 0 ? want : settings.far;
   await enterPlace(MISSIONS[G.mission].place);
@@ -673,5 +709,5 @@ window.STEEL = {
     hand: settings.hand, seated: settings.seated, walk: settings.walk, angle: settings.angle, best: settings.best,
     head: head.toArray(), rig: [...rig.position.toArray(), rig.rotation.y], tunnel: tunnel.visible ? tunnel.material.opacity : 0, shot: {...lastShot}, quality: guard.level,
     memory: {...renderer.info.memory}, children: scene.children.length, weapons: weapons.state(), army: army.state(), phys: phys.state()}),
-  test: {mission: n => { settings.far = Math.max(settings.far, n); G.pick = n; go(); }, win: () => { army.test.killAll(); G.wave = G.waves - 1; }, end: endGame, travel, plate: () => plateState.center.set(...plateHit.c).applyMatrix4(plate.matrixWorld).toArray(), buttons: () => buttons.map(b => b.top.toArray()), arrow: dir => (G.pick = neighbour(dir)), start: startGame, god: v => { G.invuln = v ? 1e9 : 0; }, wave: n => { army.reset(); G.wave = Math.min(n, G.waves - 1); startWave(); }},
+  test: {solidTop, climbing: () => !!climb, mission: n => { settings.far = Math.max(settings.far, n); G.pick = n; go(); }, win: () => { army.test.killAll(); G.wave = G.waves - 1; }, end: endGame, travel, plate: () => plateState.center.set(...plateHit.c).applyMatrix4(plate.matrixWorld).toArray(), buttons: () => buttons.map(b => b.top.toArray()), arrow: dir => (G.pick = neighbour(dir)), start: startGame, god: v => { G.invuln = v ? 1e9 : 0; }, wave: n => { army.reset(); G.wave = Math.min(n, G.waves - 1); startWave(); }},
 };

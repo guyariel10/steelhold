@@ -33,4 +33,4 @@ export const MISSIONS = [
 export const BONUS = 24;
 export const FIRST = Object.keys(PLACES).map(p => MISSIONS.findIndex(m => m.place === p));
 // everything found up to the furthest mission; replays keep it
-export const unlockedAt = far => ['pistol', ...MISSIONS.slice(0, far + 1).map(m => m.unlock).filter(Boolean)];
+export const unlockedAt = far => ['pistol', 'magnum', 'flamer', 'tesla', ...MISSIONS.slice(0, far + 1).map(m => m.unlock).filter(Boolean)];

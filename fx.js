@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import {LIGHTS_GLSL, MAX_LIGHTS, noiseTexture} from './world.js';
 
-const MAX_P = 700, MAX_CHIPS = 180, MAX_DECALS = 400, MAX_CRACKS = 60, MAX_TRACERS = 36, MAX_BEAMS = 16, MAX_BOLTS = 64, UNIT_SHADOWS = 40, SLOTS = 14;
+const MAX_P = 700, MAX_CHIPS = 180, MAX_DECALS = 400, MAX_CRACKS = 60, MAX_TRACERS = 36, MAX_BEAMS = 40, MAX_BOLTS = 64, UNIT_SHADOWS = 40, SLOTS = 14;
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), UP = V(0, 1, 0), TAU = Math.PI * 2;
 const R = Math.random, rr = (a, b) => a + (b - a) * Math.random(), clamp = (x, a, b) => x < a ? a : x > b ? b : x;
 const ok = p => !!p && Number.isFinite(p.x + p.y + p.z);
@@ -597,6 +597,26 @@ export function createFx(ctx) {
     if (!ok(p) || !ok(dir)) return; V2.copy(dir).normalize();
     for (let i = count(2.4); i-- > 0;) { spread(V2, .11); const v = rr(4.5, 8); emit(K.jet, p.x + V2.x * R() * .06, p.y + V2.y * R() * .06, p.z + V2.z * R() * .06, _d.x * v, _d.y * v, _d.z * v, .085, rr(.7, 1.6), 2.6, 2.65, 2.7, .62); }
   }
+  // electricity: jagged lines that jump about for a moment
+  const zaps = [];
+  function zap(a, b, life = .12) { if (ok(a) && ok(b) && zaps.length < 6) zaps.push({a: new THREE.Vector3().copy(a), b: new THREE.Vector3().copy(b), t: life}); }
+  const zapA = new THREE.Vector3(), zapB = new THREE.Vector3();
+  function stepZaps(dt) {
+    for (let i = 0; i < 6; i++) {
+      const z = zaps[i], on = z && (z.t -= dt) > 0, long = on ? z.a.distanceTo(z.b) : 0;
+      if (on) zapA.copy(z.a);
+      for (let k = 1; k <= 5; k++) {
+        if (!on) { hideBeam(`zap${i}.${k}`); continue; }
+        zapB.lerpVectors(z.a, z.b, k / 5); if (k < 5) { const j = Math.min(.18, long * .07); zapB.x += rr(-j, j); zapB.y += rr(-j, j); zapB.z += rr(-j, j); }
+        beam(`zap${i}.${k}`, zapA, zapB, 0x9fd8ff, .012); zapA.copy(zapB);
+      }
+    }
+    for (let i = zaps.length; i-- > 0;) if (zaps[i].t <= 0) zaps.splice(i, 1);
+  }
+  function flame(p, dir) {  // one puff of the flame thrower
+    if (!ok(p) || !ok(dir)) return;
+    for (let i = count(5); i-- > 0;) { spread(V2.copy(dir).normalize(), .09); const v = rr(7, 11); emit(K.flame, p.x + dir.x * .05, p.y + dir.y * .05, p.z + dir.z * .05, _d.x * v, _d.y * v + .2, _d.z * v, rr(.1, .34), rr(.35, .6), .1, .08, .06, .9); }
+  }
   function lampOut(lamp) {
     if (typeof lamp === 'string') lamp = (L.lamps || []).find(l => l.id === lamp); if (!lamp?.p || lampOff.has(lamp)) return;
     lampOff.add(lamp); const p = new THREE.Vector3(...lamp.p); W.darken?.(lamp); drawHalos();
@@ -619,14 +639,14 @@ export function createFx(ctx) {
   function step(dt) {
     dt = clamp(Number.isFinite(dt) ? dt : 0, 0, .05); const e = U.uExpo?.value; if (e) { const s = Math.max(e.x, e.y, e.z, .001), fill = outdoors ? s : Math.max(.24, s); bounce.intensity = (outdoors ? .15 : 1.1) * fill + flash * 3; bounce.color.setRGB(e.x / s, (outdoors ? .97 : .87) * e.y / s, (outdoors ? .92 : .72) * e.z / s); if (day) day.intensity = dayPower * s * s * (1 - .7 * wetNow); }
     time.value = (time.value + dt) % 3600; lastStep = dt; stepSky(dt);
-    stepGoes(dt); stepParticles(dt); stepChips(dt); stepDecals(M, dt); stepDecals(X, dt); stepRibbons(dt); stepLights(dt);
+    stepGoes(dt); stepParticles(dt); stepChips(dt); stepDecals(M, dt); stepDecals(X, dt); stepZaps(dt); stepRibbons(dt); stepLights(dt);
     if (markerWant !== markerOn || markerOn) { markerOn = clamp(markerOn + (markerWant ? dt : -dt) * 6, 0, 1); O.data[3] = markerOn; O.upload(markerOn > 0 ? 1 : 0); }
     H.mesh.visible = shadowsLive;
   }
   function quality(q) { level = clamp(Math.round(+q || 0), 0, 2); Q = [.35, .65, 1][level]; F.mesh.visible = level > 0; motes.g.instanceCount = outdoors ? 0 : [0, 90, 220][level]; W.quality?.(level); }
   function clear() {
     kinds.fill(null); for (const c of CS) c.t = 0; for (const f of [M, X]) { f.g.instanceCount = f.next = 0; for (const it of f.items) { it.prop = null; it.grow = 0; } }
-    for (const T of tracers) T.t = Infinity; beams.clear(); boltList = null; for (const l of lights) l.t = l.now = 0; for (const g of goes) { g.kind = ''; g.turn++; }
+    for (const T of tracers) T.t = Infinity; beams.clear(); zaps.length = 0; boltList = null; for (const l of lights) l.t = l.now = 0; for (const g of goes) { g.kind = ''; g.turn++; }
     H.data.fill(0); H.buffer.needsUpdate = true; shadowsLive = false; markerWant = markerOn = 0; rainWant = wetNow = 0; flashT = 9; trails.clear(); O.g.instanceCount = 0; lampOff.clear(); W.relight?.(); drawShafts(); drawHalos(); step(0);
   }
   function dispose() {
@@ -639,6 +659,6 @@ export function createFx(ctx) {
   drawShafts(); drawHalos(); quality(2);
   H.mesh.visible = true; renderer.compile(group, ctx.camera, scene); step(0);
 
-  return {impact, muzzle, tracer, explosion, glass, sparks, smoke, fire, steam, jet, spill, scorch, light, lampOut, debrisDust, bolts(list) { boltList = Array.isArray(list) ? list : null; }, beam, hideBeam, shadow, contact, rubbleShadow: (i, x, y, z, s, k) => contact(PROP_SHADOWS + UNIT_SHADOWS + i, x, y, z, s, s, 0, k, .03 + s * .3), marker, hologram, forget, step, quality, clear, dispose, rain, lightning, plume, contrail, groundDust, firework, distant,
+  return {impact, muzzle, tracer, explosion, glass, sparks, smoke, fire, steam, jet, spill, scorch, light, lampOut, debrisDust, bolts(list) { boltList = Array.isArray(list) ? list : null; }, beam, hideBeam, zap, flame, shadow, contact, rubbleShadow: (i, x, y, z, s, k) => contact(PROP_SHADOWS + UNIT_SHADOWS + i, x, y, z, s, s, 0, k, .03 + s * .3), marker, hologram, forget, step, quality, clear, dispose, rain, lightning, plume, contrail, groundDust, firework, distant,
     state: () => ({particles: alive, chips: chipOut.n, decals: M.g.instanceCount, cracks: X.g.instanceCount, ribbons: nB, lights: U.uLn.value, quality: level, dt: lastStep})};
 }
